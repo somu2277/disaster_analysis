@@ -6,14 +6,16 @@ const StatusBadge = ({ status }) => {
       case 'NO DAMAGE':
       case 'NORMAL':
         return 'bg-bg-surface text-text-sec border-border-dark';
+      case 'COMPLETED':
+        return 'bg-bg-surface text-text-main border-border-dark';
       case 'LOW':
-        return 'bg-[#451A03]/30 text-[#FBBF24] border-[#78350F]/50'; // Amber/Yellow for dark theme
+        return 'bg-[#FFFBEB] text-[#B45309] border-[#FDE68A] dark:bg-[#451A03]/40 dark:text-[#FBBF24] dark:border-[#78350F]/60';
       case 'MEDIUM':
       case 'ATTENTION':
       case 'ELEVATED':
-        return 'bg-brand/10 text-brand border-brand/20'; // Primary Orange
+        return 'bg-brand-soft text-brand-hover border-brand/30 dark:text-brand';
       case 'HIGH':
-        return 'bg-[#450A0A]/30 text-[#F87171] border-[#7F1D1D]/50'; // Red for dark theme
+        return 'bg-[#FEF2F2] text-[#B91C1C] border-[#FECACA] dark:bg-[#450A0A]/40 dark:text-[#F87171] dark:border-[#7F1D1D]/60';
       case 'UNCERTAIN':
       case 'UNKNOWN':
       default:
@@ -22,7 +24,7 @@ const StatusBadge = ({ status }) => {
   };
 
   return (
-    <span className={`px-2 py-0.5 rounded text-[11px] font-semibold border uppercase tracking-wider ${getColorClasses()}`}>
+    <span className={`inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold border uppercase tracking-wider whitespace-nowrap ${getColorClasses()}`}>
       {status}
     </span>
   );

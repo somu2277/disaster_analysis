@@ -1,9 +1,11 @@
 @import "tailwindcss";
 
+@custom-variant dark (&:where(.dark, .dark *));
+
 @theme {
   --color-brand: #F97316;
   --color-brand-hover: #EA580C;
-  --color-brand-soft: #FFF1E8;
+  --color-brand-soft: var(--theme-brand-soft);
 
   --color-bg-deep: var(--theme-bg-deep);
   --color-bg-charcoal: var(--theme-bg-charcoal);
@@ -15,44 +17,57 @@
 
   --color-border-dark: var(--theme-border);
   --color-border-light: var(--theme-border-light);
-  
+
   --color-white: #FFFFFF;
-  
-  --font-sans: 'Inter', system-ui, sans-serif;
+
+  --font-sans: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
 }
 
 @layer base {
   :root {
+    color-scheme: light;
     /* Light Mode */
     --theme-bg-deep: #F7F7F5;
     --theme-bg-charcoal: #FFFFFF;
-    --theme-bg-surface: #F3F4F6;
-    
+    --theme-bg-surface: #F1F2EF;
+    --theme-brand-soft: #FFF1E8;
+
     --theme-text-main: #111315;
     --theme-text-sec: #4B5563;
     --theme-text-muted: #6B7280;
-    
+
     --theme-border: #E5E7EB;
-    --theme-border-light: #E5E7EB;
+    --theme-border-light: #D1D5DB;
   }
 
   .dark {
+    color-scheme: dark;
     /* Dark Mode */
     --theme-bg-deep: #0B0D0F;
     --theme-bg-charcoal: #15181C;
     --theme-bg-surface: #1C2025;
-    
+    --theme-brand-soft: rgba(249, 115, 22, 0.14);
+
     --theme-text-main: #FFFFFF;
     --theme-text-sec: #9CA3AF;
     --theme-text-muted: #6B7280;
-    
+
     --theme-border: #2A2F35;
     --theme-border-light: #374151;
+  }
+
+  html,
+  body {
+    overflow-x: hidden;
   }
 
   body {
     @apply bg-bg-deep text-text-main antialiased;
   }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
 }
 
 /* Custom Scrollbar */

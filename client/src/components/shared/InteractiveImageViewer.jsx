@@ -4,22 +4,20 @@ const InteractiveImageViewer = ({ src, alt, boxes = [] }) => {
   return (
     <div className="relative rounded-lg overflow-hidden bg-bg-deep border border-border-dark flex items-center justify-center min-h-[300px] group">
       <img src={src} alt={alt} className="max-h-[600px] w-auto object-contain" />
-      
+
       {/* If the backend returns bounding boxes (ymin, xmin, ymax, xmax from 0-1) */}
       {boxes.map((box, idx) => {
         if (!box.boundingBox) return null;
         const { ymin, xmin, ymax, xmax } = box.boundingBox;
-        
+
         const top = `${ymin * 100}%`;
         const left = `${xmin * 100}%`;
         const height = `${(ymax - ymin) * 100}%`;
         const width = `${(xmax - xmin) * 100}%`;
 
-        // Semantic colors for boxes
         let borderColor = 'border-brand';
         let bgColor = 'bg-brand/10';
         let labelBg = 'bg-brand';
-        let labelText = 'text-text-main';
 
         if (box.damageLevel) {
           switch (box.damageLevel.toUpperCase()) {
@@ -46,14 +44,14 @@ const InteractiveImageViewer = ({ src, alt, boxes = [] }) => {
               break;
           }
         }
-        
+
         return (
-          <div 
+          <div
             key={idx}
             className={`absolute border-2 pointer-events-none ${borderColor} ${bgColor}`}
             style={{ top, left, height, width }}
           >
-            <div className={`absolute -top-6 left-0 ${labelBg} ${labelText} text-[10px] font-bold px-1.5 py-0.5 whitespace-nowrap rounded-t`}>
+            <div className={`absolute -top-6 left-0 ${labelBg} text-white text-[10px] font-bold px-1.5 py-0.5 whitespace-nowrap rounded-t`}>
               {box.label || `Target ${idx + 1}`}
             </div>
           </div>
