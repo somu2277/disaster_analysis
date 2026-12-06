@@ -6,20 +6,23 @@ const {
   normalizeConfidence,
   toNonNegativeInt,
   toNonEmptyString,
+  normalizeStringList,
   runWithGeminiFallback
 } = require('./groqFallbackService');
 
 const VALID_DAMAGE_LEVELS = new Set(['NO DAMAGE', 'LOW', 'MEDIUM', 'HIGH', 'UNCERTAIN']);
+const VALID_SEVERITY_LEVELS = new Set(['NO DAMAGE', 'LOW', 'MEDIUM', 'HIGH', 'CRITICAL', 'UNCERTAIN']);
 
 const DAMAGE_PROMPT = `Analyze these BEFORE and AFTER disaster images for building damage assessment.
 Your task:
 1. Match buildings between the BEFORE and AFTER images.
 2. Count the total buildings and damaged buildings.
 3. Classify each building into NO DAMAGE (0-10%), LOW (11-30%), MEDIUM (31-60%), HIGH (61-100%), or UNCERTAIN.
-4. Calculate an estimated visual damage rate for each building.
-5. Provide a confidence score (0 to 1).
-6. Give a reason for your classification based on visual evidence (e.g. roof damage, structural collapse).
-7. If possible, provide normalized bounding box coordinates (ymin, xmin, ymax, xmax between 0 and 1) for each building in the AFTER image.
+4. Calculate an estimated visual damage rate for each building and an overallDamageRate.
+5. Provide a confidence score (0 to 1) for each building.
+6. Give a reason for each building's classification based on visual evidence (e.g. roof damage, structural collapse).
+7. Provide an overall damageClassification (e.g. NO VISIBLE DAMAGE, MINOR STRUCTURAL DAMAGE, MODERATE STRUCTURAL DAMAGE, SEVERE STRUCTURAL DAMAGE), severityLevel (NO DAMAGE, LOW, MEDIUM, HIGH, CRITICAL, or UNCERTAIN), a concise summary of findings, and up to 4 recovery recommendations grounded in the visual evidence.
+8. If possible, provide normalized bounding box coordinates (ymin, xmin, ymax, xmax between 0 and 1) for each building in the AFTER image.
 
 Remember: these are estimated visual damage rates, not certified structural-engineering assessments.`;
 
@@ -40,6 +43,13 @@ const damageSchema = {
       required: ['noDamage', 'low', 'medium', 'high', 'uncertain']
     },
     overallDamageRate: { type: Type.NUMBER },
+    damageClassification: { type: Type.STRING },
+    severityLevel: { type: Type.STRING, enum: ['NO DAMAGE', 'LOW', 'MEDIUM', 'HIGH', 'CRITICAL', 'UNCERTAIN'] },
+    summary: { type: Type.STRING },
+    recommendations: {
+      type: Type.ARRAY,
+      items: { type: Type.STRING }
+    },
     buildings: {
       type: Type.ARRAY,
       items: {
@@ -64,7 +74,17 @@ const damageSchema = {
       }
     }
   },
-  required: ['totalBuildings', 'damagedBuildings', 'damageDistribution', 'overallDamageRate', 'buildings']
+  required: [
+    'totalBuildings',
+    'damagedBuildings',
+    'damageDistribution',
+    'overallDamageRate',
+    'damageClassification',
+    'severityLevel',
+    'summary',
+    'recommendations',
+    'buildings'
+  ]
 };
 
 const damageGroqJsonSchema = {
@@ -85,6 +105,13 @@ const damageGroqJsonSchema = {
       additionalProperties: false
     },
     overallDamageRate: { type: 'number' },
+    damageClassification: { type: 'string' },
+    severityLevel: { type: 'string', enum: ['NO DAMAGE', 'LOW', 'MEDIUM', 'HIGH', 'CRITICAL', 'UNCERTAIN'] },
+    summary: { type: 'string' },
+    recommendations: {
+      type: 'array',
+      items: { type: 'string' }
+    },
     buildings: {
       type: 'array',
       items: {
@@ -117,7 +144,17 @@ const damageGroqJsonSchema = {
       }
     }
   },
-  required: ['totalBuildings', 'damagedBuildings', 'damageDistribution', 'overallDamageRate', 'buildings'],
+  required: [
+    'totalBuildings',
+    'damagedBuildings',
+    'damageDistribution',
+    'overallDamageRate',
+    'damageClassification',
+    'severityLevel',
+    'summary',
+    'recommendations',
+    'buildings'
+  ],
   additionalProperties: false
 };
 
@@ -147,9 +184,39 @@ function normalizeBoundingBox(box) {
 }
 
 /**
+ * Derive severity level from distribution counts when model omits severityLevel.
+ */
+function inferSeverityLevel(dist, totalBuildings) {
+  if (dist.high > 0) return 'HIGH';
+  if (dist.medium > 0) return 'MEDIUM';
+  if (dist.low > 0) return 'LOW';
+  if (totalBuildings === 0 && dist.uncertain > 0) return 'UNCERTAIN';
+  return 'NO DAMAGE';
+}
+
+/**
+ * Map severity level to a human-readable classification fallback.
+ */
+function defaultClassification(severityLevel) {
+  switch (severityLevel) {
+    case 'CRITICAL':
+    case 'HIGH':
+      return 'SEVERE STRUCTURAL DAMAGE';
+    case 'MEDIUM':
+      return 'MODERATE STRUCTURAL DAMAGE';
+    case 'LOW':
+      return 'MINOR STRUCTURAL DAMAGE';
+    case 'UNCERTAIN':
+      return 'UNCERTAIN ASSESSMENT';
+    default:
+      return 'NO VISIBLE DAMAGE';
+  }
+}
+
+/**
  * Normalize AI building damage output so it always satisfies DamageAnalysisSchema constraints.
  */
-function normalizeDamageResult(raw) {
+function normalizeDamageResult(raw, meta = {}) {
   const source = raw && typeof raw === 'object' ? raw : {};
   const rawBuildings = Array.isArray(source.buildings) ? source.buildings : [];
 
@@ -207,13 +274,45 @@ function normalizeDamageResult(raw) {
   const avgBuildingRate = buildings.length > 0
     ? buildings.reduce((sum, b) => sum + b.damageRate, 0) / buildings.length
     : 0;
+  const overallDamageRate = clampNumber(source.overallDamageRate, 0, 100, Number(avgBuildingRate.toFixed(1)));
+
+  const rawSeverity = typeof source.severityLevel === 'string' ? source.severityLevel.trim().toUpperCase() : '';
+  const severityLevel = VALID_SEVERITY_LEVELS.has(rawSeverity)
+    ? rawSeverity
+    : inferSeverityLevel(damageDistribution, totalBuildings);
+
+  const damageClassification = toNonEmptyString(
+    source.damageClassification,
+    defaultClassification(severityLevel)
+  );
+
+  const summary = toNonEmptyString(
+    source.summary,
+    totalBuildings > 0
+      ? `Assessed ${totalBuildings} building(s): ${damagedBuildings} damaged (${Math.round(overallDamageRate)}% estimated visual damage rate).`
+      : 'No buildings detected for comparison.'
+  );
+
+  const confidenceScore = buildings.length > 0
+    ? Number((buildings.reduce((sum, b) => sum + b.confidence, 0) / buildings.length).toFixed(3))
+    : null;
 
   return {
     totalBuildings,
     damagedBuildings,
     damageDistribution,
-    overallDamageRate: clampNumber(source.overallDamageRate, 0, 100, Number(avgBuildingRate.toFixed(1))),
-    buildings
+    overallDamageRate,
+    damageClassification,
+    severityLevel,
+    confidenceScore,
+    summary,
+    recommendations: normalizeStringList(source.recommendations, 5),
+    buildings,
+    _meta: {
+      provider: meta.provider || 'unknown',
+      model: meta.model || 'unknown',
+      processingTimeMs: meta.processingTimeMs || 0
+    }
   };
 }
 
@@ -221,12 +320,13 @@ exports.analyzeDamage = async (beforeImagePath, afterImagePath) => {
   return runWithGeminiFallback({
     label: 'damage assessment',
     runGemini: async () => {
+      const model = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
       const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
       const beforePart = toGeminiPart(beforeImagePath);
       const afterPart = toGeminiPart(afterImagePath);
 
       const response = await ai.models.generateContent({
-        model: process.env.GEMINI_MODEL || 'gemini-2.5-flash',
+        model,
         contents: [DAMAGE_PROMPT, 'BEFORE IMAGE:', beforePart, 'AFTER IMAGE:', afterPart],
         config: {
           responseMimeType: 'application/json',
@@ -234,7 +334,10 @@ exports.analyzeDamage = async (beforeImagePath, afterImagePath) => {
         }
       });
 
-      return parseJsonResponse(response.text);
+      return {
+        model,
+        data: parseJsonResponse(response.text)
+      };
     },
     groqOptions: {
       prompt: DAMAGE_PROMPT,

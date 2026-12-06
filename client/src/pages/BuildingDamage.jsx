@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
-import { Loader2, Info, AlertCircle } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { Loader2, Info, AlertCircle, FileText, ArrowRight } from 'lucide-react';
 import { analyzeDamage } from '../services/damageApi';
+import { createIdempotencyKey, extractApiErrorMessage } from '../services/apiClient';
 
 import PageHeader from '../components/ui/PageHeader';
 import UploadPanel from '../components/ui/UploadPanel';
@@ -33,19 +35,22 @@ const BuildingDamage = () => {
   };
 
   const handleAnalyze = async () => {
-    if (!beforeImage || !afterImage) return;
+    if (!beforeImage || !afterImage || loading) return;
 
     setLoading(true);
     setError(null);
     const formData = new FormData();
     formData.append('beforeImage', beforeImage);
     formData.append('afterImage', afterImage);
+    const idempotencyKey = createIdempotencyKey();
 
     try {
-      const { data } = await analyzeDamage(formData);
+      const { data } = await analyzeDamage(formData, idempotencyKey);
       setResult(data);
     } catch (err) {
-      setError(err.response?.data?.message || "Analysis unavailable. We couldn't complete the AI analysis. Please try again.");
+      setError(
+        extractApiErrorMessage(err, "Analysis unavailable. We couldn't complete the AI analysis. Please try again.")
+      );
     } finally {
       setLoading(false);
     }
@@ -98,7 +103,7 @@ const BuildingDamage = () => {
                 <Loader2 className="w-4 h-4 animate-spin" />
                 <span>Assessing Damage...</span>
                 <span className="text-white/80 font-normal text-[12px] sm:ml-2">
-                  Detecting buildings • Comparing structures
+                  Detecting buildings • Comparing structures • Saving report
                 </span>
               </>
             ) : (
@@ -108,21 +113,29 @@ const BuildingDamage = () => {
         </div>
       ) : (
         <div className="space-y-8 animate-in slide-in-from-bottom-4 duration-500">
-          <div className="flex items-center justify-between gap-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <h2 className="text-[12px] font-semibold text-text-main uppercase tracking-wider">Analysis Result</h2>
-            <button
-              type="button"
-              onClick={() => {
-                setResult(null);
-                setBeforePreview(null);
-                setAfterPreview(null);
-                setBeforeImage(null);
-                setAfterImage(null);
-              }}
-              className="px-4 py-2 bg-bg-charcoal border border-border-dark hover:bg-bg-surface text-text-main text-[13px] font-medium rounded-md transition-colors"
-            >
-              New Analysis
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <Link
+                to={`/history/damage/${encodeURIComponent(result.analysisId || result._id)}`}
+                className="inline-flex items-center gap-1.5 px-4 py-2 bg-brand-soft border border-brand/25 hover:bg-brand hover:text-white text-brand text-[13px] font-semibold rounded-md transition-colors"
+              >
+                <FileText className="w-4 h-4" /> View Full Report <ArrowRight className="w-4 h-4" />
+              </Link>
+              <button
+                type="button"
+                onClick={() => {
+                  setResult(null);
+                  setBeforePreview(null);
+                  setAfterPreview(null);
+                  setBeforeImage(null);
+                  setAfterImage(null);
+                }}
+                className="px-4 py-2 bg-bg-charcoal border border-border-dark hover:bg-bg-surface text-text-main text-[13px] font-medium rounded-md transition-colors"
+              >
+                New Analysis
+              </button>
+            </div>
           </div>
 
           <ImageComparison beforeImage={beforePreview} afterImage={afterPreview} />
@@ -210,7 +223,6 @@ const BuildingDamage = () => {
           <div className="space-y-4">
             <h3 className="text-[12px] font-semibold text-text-main uppercase tracking-wider">Building Assessment</h3>
 
-            {/* Desktop Table View */}
             <div className="hidden md:block w-full overflow-x-auto border border-border-dark rounded-lg bg-bg-charcoal">
               <table className="w-full text-left border-collapse">
                 <thead>
@@ -250,7 +262,6 @@ const BuildingDamage = () => {
               </table>
             </div>
 
-            {/* Mobile Card View */}
             <div className="md:hidden space-y-3">
               {result.buildings.map((bldg) => (
                 <div

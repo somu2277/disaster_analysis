@@ -5,10 +5,12 @@ const {
   normalizeConfidence,
   toNonNegativeInt,
   toNonEmptyString,
+  normalizeStringList,
   runWithGeminiFallback
 } = require('./groqFallbackService');
 
 const VALID_PERSON_STATUSES = new Set(['normal', 'elevated', 'attention', 'unknown']);
+const VALID_RISK_LEVELS = new Set(['LOW', 'MEDIUM', 'HIGH', 'CRITICAL', 'UNKNOWN']);
 
 const THERMAL_PROMPT = `Analyze this thermal image for disaster intelligence.
 Your task:
@@ -16,9 +18,9 @@ Your task:
 2. Count the number of humans.
 3. Provide approximate body regions visible.
 4. ONLY if reliable temperature information is available in the image, provide the temperature value (in Celsius). If unavailable, explicitly set temperatureAvailable to false and temperature to null. Do NOT hallucinate temperature measurements from standard colorized thermal images unless a scale/measurement is provided.
-5. Determine status: normal (if normal temp or seems fine), elevated/attention (if high temp or seems in distress), or unknown.
-6. Provide a confidence score (0 to 1).
-7. Provide an explanation for each person.`;
+5. Determine per-person status: normal (if normal temp or seems fine), elevated/attention (if high temp or seems in distress), or unknown.
+6. Provide a confidence score (0 to 1) for each person.
+7. Provide an explanation for each person, an overallStatus, a riskLevel (LOW, MEDIUM, HIGH, CRITICAL, or UNKNOWN), a detailed aiExplanation summary, and up to 4 concise operational recommendations grounded strictly in the visual findings.`;
 
 const thermalSchema = {
   type: Type.OBJECT,
@@ -41,9 +43,14 @@ const thermalSchema = {
       }
     },
     overallStatus: { type: Type.STRING },
-    aiExplanation: { type: Type.STRING }
+    riskLevel: { type: Type.STRING, enum: ['LOW', 'MEDIUM', 'HIGH', 'CRITICAL', 'UNKNOWN'] },
+    aiExplanation: { type: Type.STRING },
+    recommendations: {
+      type: Type.ARRAY,
+      items: { type: Type.STRING }
+    }
   },
-  required: ['peopleDetected', 'people', 'overallStatus', 'aiExplanation']
+  required: ['peopleDetected', 'people', 'overallStatus', 'riskLevel', 'aiExplanation', 'recommendations']
 };
 
 const thermalGroqJsonSchema = {
@@ -76,16 +83,34 @@ const thermalGroqJsonSchema = {
       }
     },
     overallStatus: { type: 'string' },
-    aiExplanation: { type: 'string' }
+    riskLevel: { type: 'string', enum: ['LOW', 'MEDIUM', 'HIGH', 'CRITICAL', 'UNKNOWN'] },
+    aiExplanation: { type: 'string' },
+    recommendations: {
+      type: 'array',
+      items: { type: 'string' }
+    }
   },
-  required: ['peopleDetected', 'people', 'overallStatus', 'aiExplanation'],
+  required: ['peopleDetected', 'people', 'overallStatus', 'riskLevel', 'aiExplanation', 'recommendations'],
   additionalProperties: false
 };
 
 /**
+ * Derive fallback risk level from person statuses when model omits riskLevel.
+ */
+function inferThermalRisk(people, overallStatus) {
+  if (people.some((p) => p.status === 'attention')) return 'HIGH';
+  if (people.some((p) => p.status === 'elevated')) return 'MEDIUM';
+  const normalized = (overallStatus || '').trim().toLowerCase();
+  if (normalized === 'attention' || normalized === 'critical') return 'HIGH';
+  if (normalized === 'elevated') return 'MEDIUM';
+  if (normalized === 'unknown') return 'UNKNOWN';
+  return 'LOW';
+}
+
+/**
  * Normalize AI thermal output so it always satisfies ThermalAnalysisSchema constraints.
  */
-function normalizeThermalResult(raw) {
+function normalizeThermalResult(raw, meta = {}) {
   const source = raw && typeof raw === 'object' ? raw : {};
   const rawPeople = Array.isArray(source.people) ? source.people : [];
 
@@ -112,11 +137,30 @@ function normalizeThermalResult(raw) {
     };
   });
 
+  const overallStatus = toNonEmptyString(
+    source.overallStatus,
+    people.some((p) => p.status === 'attention' || p.status === 'elevated') ? 'attention' : 'normal'
+  );
+  const rawRisk = typeof source.riskLevel === 'string' ? source.riskLevel.trim().toUpperCase() : '';
+  const riskLevel = VALID_RISK_LEVELS.has(rawRisk) ? rawRisk : inferThermalRisk(people, overallStatus);
+
+  const confidenceScore = people.length > 0
+    ? Number((people.reduce((sum, p) => sum + p.confidence, 0) / people.length).toFixed(3))
+    : null;
+
   return {
     peopleDetected: Math.max(toNonNegativeInt(source.peopleDetected, people.length), people.length),
     people,
-    overallStatus: toNonEmptyString(source.overallStatus, people.length > 0 ? 'attention' : 'normal'),
-    aiExplanation: toNonEmptyString(source.aiExplanation, 'Thermal image analysis completed.')
+    overallStatus,
+    riskLevel,
+    confidenceScore,
+    aiExplanation: toNonEmptyString(source.aiExplanation, 'Thermal image analysis completed.'),
+    recommendations: normalizeStringList(source.recommendations, 5),
+    _meta: {
+      provider: meta.provider || 'unknown',
+      model: meta.model || 'unknown',
+      processingTimeMs: meta.processingTimeMs || 0
+    }
   };
 }
 
@@ -124,11 +168,12 @@ exports.analyzeThermal = async (imagePath) => {
   return runWithGeminiFallback({
     label: 'thermal analysis',
     runGemini: async () => {
+      const model = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
       const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
       const imagePart = toGeminiPart(imagePath);
 
       const response = await ai.models.generateContent({
-        model: process.env.GEMINI_MODEL || 'gemini-2.5-flash',
+        model,
         contents: [THERMAL_PROMPT, imagePart],
         config: {
           responseMimeType: 'application/json',
@@ -136,7 +181,10 @@ exports.analyzeThermal = async (imagePath) => {
         }
       });
 
-      return parseJsonResponse(response.text);
+      return {
+        model,
+        data: parseJsonResponse(response.text)
+      };
     },
     groqOptions: {
       prompt: THERMAL_PROMPT,

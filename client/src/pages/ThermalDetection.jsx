@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
-import { Loader2, Activity, User, Users, Info, Trash2 } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { Loader2, Activity, User, Users, Info, Trash2, FileText, ArrowRight } from 'lucide-react';
 import { analyzeThermal } from '../services/thermalApi';
+import { createIdempotencyKey, extractApiErrorMessage } from '../services/apiClient';
 import PageHeader from '../components/ui/PageHeader';
 import UploadPanel from '../components/ui/UploadPanel';
 import StatusBadge from '../components/ui/StatusBadge';
@@ -29,18 +31,21 @@ const ThermalDetection = () => {
   };
 
   const handleAnalyze = async () => {
-    if (!selectedImage) return;
+    if (!selectedImage || loading) return;
 
     setLoading(true);
     setError(null);
     const formData = new FormData();
     formData.append('image', selectedImage);
+    const idempotencyKey = createIdempotencyKey();
 
     try {
-      const { data } = await analyzeThermal(formData);
+      const { data } = await analyzeThermal(formData, idempotencyKey);
       setResult(data);
     } catch (err) {
-      setError(err.response?.data?.message || "Analysis unavailable. We couldn't complete the AI analysis. Please try again.");
+      setError(
+        extractApiErrorMessage(err, "Analysis unavailable. We couldn't complete the AI analysis. Please try again.")
+      );
     } finally {
       setLoading(false);
     }
@@ -103,7 +108,17 @@ const ThermalDetection = () => {
 
         {/* RIGHT: ANALYSIS RESULT */}
         <div className="lg:col-span-8 space-y-6">
-          <h2 className="text-[12px] font-semibold text-text-main uppercase tracking-wider">Analysis Result</h2>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-[12px] font-semibold text-text-main uppercase tracking-wider">Analysis Result</h2>
+            {result && !loading && (
+              <Link
+                to={`/history/thermal/${encodeURIComponent(result.analysisId || result._id)}`}
+                className="inline-flex items-center gap-1.5 text-[12px] font-semibold text-brand hover:text-brand-hover transition-colors"
+              >
+                <FileText className="w-3.5 h-3.5" /> View Full Report <ArrowRight className="w-3.5 h-3.5" />
+              </Link>
+            )}
+          </div>
 
           {!result && !loading && (
             <div className="bg-bg-charcoal border border-dashed border-border-dark rounded-lg flex flex-col items-center justify-center min-h-[360px] text-text-muted">
@@ -122,7 +137,7 @@ const ThermalDetection = () => {
               <ul className="text-[12px] text-text-sec space-y-1.5 text-center">
                 <li>Detecting people</li>
                 <li>Comparing thermal patterns</li>
-                <li>Generating assessment</li>
+                <li>Saving analysis record</li>
               </ul>
             </div>
           )}
@@ -130,7 +145,7 @@ const ThermalDetection = () => {
           {result && !loading && (
             <div className="space-y-6 animate-in slide-in-from-bottom-4 duration-500">
               <div className="bg-bg-charcoal border border-border-dark rounded-lg overflow-hidden">
-                <div className="p-5 border-b border-border-dark flex items-center justify-between gap-4 bg-bg-surface">
+                <div className="p-5 border-b border-border-dark flex flex-wrap items-center justify-between gap-4 bg-bg-surface">
                   <div className="flex items-center gap-3">
                     <div className="w-10 h-10 rounded bg-brand-soft border border-brand/20 flex items-center justify-center text-brand shrink-0">
                       <Users className="w-5 h-5" />
@@ -144,7 +159,9 @@ const ThermalDetection = () => {
                       </div>
                     </div>
                   </div>
-                  <StatusBadge status={result.overallStatus} />
+                  <div className="flex items-center gap-2">
+                    <StatusBadge status={result.riskLevel || result.overallStatus} />
+                  </div>
                 </div>
 
                 <div className="p-4 bg-bg-charcoal text-[14px] text-text-main flex items-start gap-3 border-b border-border-dark">
@@ -154,7 +171,6 @@ const ThermalDetection = () => {
 
                 {result.peopleDetected > 0 ? (
                   <>
-                    {/* Desktop Table */}
                     <div className="hidden md:block overflow-x-auto">
                       <table className="w-full text-left border-collapse">
                         <thead>
@@ -207,7 +223,6 @@ const ThermalDetection = () => {
                       </table>
                     </div>
 
-                    {/* Mobile Cards */}
                     <div className="md:hidden p-4 space-y-3">
                       {result.people.map((person, idx) => (
                         <div key={idx} className="bg-bg-deep border border-border-dark rounded-lg p-3.5 space-y-2.5">
@@ -248,7 +263,6 @@ const ThermalDetection = () => {
                 )}
               </div>
 
-              {/* Viewer */}
               <InteractiveImageViewer src={preview} alt="Thermal Result" boxes={[]} />
             </div>
           )}

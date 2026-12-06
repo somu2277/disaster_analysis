@@ -5,6 +5,7 @@ import Dashboard from './pages/Dashboard';
 import ThermalDetection from './pages/ThermalDetection';
 import BuildingDamage from './pages/BuildingDamage';
 import History from './pages/History';
+import AnalysisDetails from './pages/AnalysisDetails';
 
 function App() {
   return (
@@ -15,6 +16,8 @@ function App() {
           <Route path="/thermal-detection" element={<ThermalDetection />} />
           <Route path="/building-damage" element={<BuildingDamage />} />
           <Route path="/history" element={<History />} />
+          <Route path="/history/:type/:id" element={<AnalysisDetails />} />
+          <Route path="/history/:id" element={<AnalysisDetails />} />
         </Routes>
       </MainLayout>
     </Router>

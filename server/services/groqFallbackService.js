@@ -126,6 +126,19 @@ function toNonEmptyString(value, fallback) {
 }
 
 /**
+ * Normalize an array of non-empty recommendation strings.
+ */
+function normalizeStringList(items, limit = 6) {
+  if (!Array.isArray(items)) {
+    return [];
+  }
+  return items
+    .map((entry) => (typeof entry === 'string' ? entry.trim() : ''))
+    .filter((entry) => entry.length > 0)
+    .slice(0, limit);
+}
+
+/**
  * Build an error annotated with whether a fallback format retry should proceed.
  */
 function buildGroqError(message, retriable = false) {
@@ -268,12 +281,19 @@ async function callGroqVision({ prompt, images, schemaName, jsonSchema }) {
  * Execute primary Gemini analysis and transparently fall back to Groq Vision on failure.
  */
 async function runWithGeminiFallback({ runGemini, groqOptions, normalize, label }) {
+  const startedAt = Date.now();
   let geminiError = null;
 
   if (process.env.GEMINI_API_KEY) {
     try {
-      const geminiResult = await runGemini();
-      return normalize(geminiResult);
+      const geminiOutput = await runGemini();
+      const data = geminiOutput && geminiOutput.data !== undefined ? geminiOutput.data : geminiOutput;
+      const model = (geminiOutput && geminiOutput.model) || process.env.GEMINI_MODEL || 'gemini-2.5-flash';
+      return normalize(data, {
+        provider: 'gemini',
+        model,
+        processingTimeMs: Date.now() - startedAt
+      });
     } catch (error) {
       geminiError = error;
       console.warn(`Gemini ${label} failed, falling back to Groq:`, error.message);
@@ -284,7 +304,11 @@ async function runWithGeminiFallback({ runGemini, groqOptions, normalize, label 
 
   try {
     const groqResult = await callGroqVision(groqOptions);
-    return normalize(groqResult);
+    return normalize(groqResult, {
+      provider: 'groq',
+      model: GROQ_VISION_MODEL,
+      processingTimeMs: Date.now() - startedAt
+    });
   } catch (groqError) {
     console.error(`Groq fallback ${label} failed:`, groqError.message);
     if (geminiError) {
@@ -303,6 +327,7 @@ module.exports = {
   normalizeConfidence,
   toNonNegativeInt,
   toNonEmptyString,
+  normalizeStringList,
   callGroqVision,
   runWithGeminiFallback
 };

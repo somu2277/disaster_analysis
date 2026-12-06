@@ -1,12 +1,19 @@
 import apiClient from './apiClient';
 
-export const analyzeThermal = (formData) => 
+export const analyzeThermal = (formData, idempotencyKey) =>
   apiClient.post('/thermal/analyze', formData, {
-    headers: { 'Content-Type': 'multipart/form-data' }
+    timeout: 90000,
+    headers: {
+      'Content-Type': 'multipart/form-data',
+      ...(idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {})
+    }
   });
 
-export const getThermalHistory = () => 
-  apiClient.get('/thermal/history');
+export const getLatestThermal = (signal) =>
+  apiClient.get('/thermal/latest', { signal });
 
-export const getThermalAnalysis = (id) => 
-  apiClient.get(`/thermal/${id}`);
+export const getThermalHistory = (signal) =>
+  apiClient.get('/thermal/history', { signal });
+
+export const getThermalAnalysis = (id, signal) =>
+  apiClient.get(`/thermal/${encodeURIComponent(id)}`, { signal });

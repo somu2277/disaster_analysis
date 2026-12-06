@@ -1,18 +1,39 @@
-import React, { useState } from 'react';
-import { Columns, Layers, ZoomIn } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Columns, Layers, ZoomIn, ImageOff } from 'lucide-react';
 
-const ImageComparison = ({ beforeImage, afterImage }) => {
+const FallbackPanel = ({ label }) => (
+  <div className="w-full h-full flex flex-col items-center justify-center gap-2 text-text-muted bg-bg-deep px-4 text-center">
+    <ImageOff className="w-6 h-6 opacity-60" />
+    <span className="text-[12px]">{label} unavailable on server</span>
+  </div>
+);
+
+const ImageComparison = ({ beforeImage, afterImage, compact = false }) => {
   const [mode, setMode] = useState('slider'); // 'slider' | 'side'
   const [sliderPosition, setSliderPosition] = useState(50);
+  const [beforeError, setBeforeError] = useState(false);
+  const [afterError, setAfterError] = useState(false);
+
+  useEffect(() => {
+    setBeforeError(false);
+  }, [beforeImage]);
+
+  useEffect(() => {
+    setAfterError(false);
+  }, [afterImage]);
+
+  const heightClass = compact
+    ? 'h-[240px] sm:h-[280px]'
+    : 'h-[280px] sm:h-[380px] md:h-[480px]';
 
   const handleSliderChange = (e) => {
     setSliderPosition(Number(e.target.value));
   };
 
   return (
-    <div className="flex flex-col space-y-4">
+    <div className="flex flex-col space-y-3">
       {/* Controls */}
-      <div className="flex flex-wrap items-center justify-between gap-2 bg-bg-charcoal border border-border-dark p-1.5 rounded-lg">
+      <div className="flex flex-wrap items-center justify-between gap-2 bg-bg-charcoal border border-border-dark p-1.5 rounded-lg print:hidden">
         <div className="flex gap-1">
           <button
             type="button"
@@ -39,16 +60,35 @@ const ImageComparison = ({ beforeImage, afterImage }) => {
       </div>
 
       {/* Viewer */}
-      <div className="bg-bg-deep border border-border-dark rounded-lg overflow-hidden min-h-[280px] sm:min-h-[380px] md:min-h-[480px]">
+      <div className="bg-bg-deep border border-border-dark rounded-lg overflow-hidden">
         {mode === 'slider' ? (
-          <div className="relative w-full h-[280px] sm:h-[380px] md:h-[480px] select-none group">
-            <img src={afterImage} alt="After disaster" className="absolute inset-0 w-full h-full object-cover" />
-            <img
-              src={beforeImage}
-              alt="Before disaster"
-              className="absolute inset-0 w-full h-full object-cover"
+          <div className={`relative w-full ${heightClass} select-none group`}>
+            {afterError || !afterImage ? (
+              <FallbackPanel label="After-disaster image" />
+            ) : (
+              <img
+                src={afterImage}
+                alt="After disaster"
+                className="absolute inset-0 w-full h-full object-cover"
+                onError={() => setAfterError(true)}
+              />
+            )}
+
+            <div
+              className="absolute inset-0"
               style={{ clipPath: `inset(0 ${100 - sliderPosition}% 0 0)` }}
-            />
+            >
+              {beforeError || !beforeImage ? (
+                <FallbackPanel label="Before-disaster image" />
+              ) : (
+                <img
+                  src={beforeImage}
+                  alt="Before disaster"
+                  className="w-full h-full object-cover"
+                  onError={() => setBeforeError(true)}
+                />
+              )}
+            </div>
 
             <div
               className="absolute inset-y-0 w-0.5 bg-brand cursor-ew-resize z-10 pointer-events-none"
@@ -72,24 +112,42 @@ const ImageComparison = ({ beforeImage, afterImage }) => {
               className="absolute inset-0 w-full h-full opacity-0 cursor-ew-resize z-20"
             />
 
-            <div className="absolute top-4 left-4 bg-bg-deep/85 backdrop-blur-sm text-text-main text-[11px] font-semibold px-2.5 py-1 rounded border border-border-dark select-none pointer-events-none tracking-wider">
+            <div className="absolute top-3 left-3 bg-bg-charcoal/90 backdrop-blur-sm text-text-main text-[11px] font-semibold px-2.5 py-1 rounded border border-border-dark select-none pointer-events-none tracking-wider">
               BEFORE
             </div>
-            <div className="absolute top-4 right-4 bg-bg-deep/85 backdrop-blur-sm text-brand font-semibold text-[11px] px-2.5 py-1 rounded border border-border-dark select-none pointer-events-none tracking-wider">
+            <div className="absolute top-3 right-3 bg-bg-charcoal/90 backdrop-blur-sm text-brand font-semibold text-[11px] px-2.5 py-1 rounded border border-border-dark select-none pointer-events-none tracking-wider">
               AFTER
             </div>
           </div>
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-px bg-border-dark min-h-[280px] sm:min-h-[380px] md:min-h-[480px]">
-            <div className="relative bg-bg-deep h-[280px] sm:h-[380px] md:h-auto">
-              <img src={beforeImage} alt="Before disaster" className="w-full h-full object-cover" />
-              <div className="absolute top-4 left-4 bg-bg-deep/85 backdrop-blur-sm text-text-main text-[11px] font-semibold px-2.5 py-1 rounded border border-border-dark tracking-wider">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-px bg-border-dark">
+            <div className={`relative bg-bg-deep ${heightClass}`}>
+              {beforeError || !beforeImage ? (
+                <FallbackPanel label="Before-disaster image" />
+              ) : (
+                <img
+                  src={beforeImage}
+                  alt="Before disaster"
+                  className="w-full h-full object-cover"
+                  onError={() => setBeforeError(true)}
+                />
+              )}
+              <div className="absolute top-3 left-3 bg-bg-charcoal/90 backdrop-blur-sm text-text-main text-[11px] font-semibold px-2.5 py-1 rounded border border-border-dark tracking-wider">
                 BEFORE
               </div>
             </div>
-            <div className="relative bg-bg-deep h-[280px] sm:h-[380px] md:h-auto">
-              <img src={afterImage} alt="After disaster" className="w-full h-full object-cover" />
-              <div className="absolute top-4 right-4 bg-bg-deep/85 backdrop-blur-sm text-brand font-semibold text-[11px] px-2.5 py-1 rounded border border-border-dark tracking-wider">
+            <div className={`relative bg-bg-deep ${heightClass}`}>
+              {afterError || !afterImage ? (
+                <FallbackPanel label="After-disaster image" />
+              ) : (
+                <img
+                  src={afterImage}
+                  alt="After disaster"
+                  className="w-full h-full object-cover"
+                  onError={() => setAfterError(true)}
+                />
+              )}
+              <div className="absolute top-3 right-3 bg-bg-charcoal/90 backdrop-blur-sm text-brand font-semibold text-[11px] px-2.5 py-1 rounded border border-border-dark tracking-wider">
                 AFTER
               </div>
             </div>
