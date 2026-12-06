@@ -40,13 +40,6 @@ const formatDateTime = (dateString) => {
   });
 };
 
-const formatBytes = (bytes) => {
-  if (typeof bytes !== 'number' || !Number.isFinite(bytes)) return 'Unavailable';
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
-};
-
 const DetailsSkeleton = () => (
   <div className="space-y-6 animate-pulse" aria-busy="true" aria-label="Loading analysis report">
     <div className="h-10 w-64 bg-bg-surface rounded" />
@@ -695,72 +688,28 @@ const AnalysisDetails = () => {
             </>
           )}
 
-          {/* Recommendations & Analysis Metadata */}
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-            <div className="bg-bg-charcoal border border-border-dark rounded-lg p-5 space-y-3">
-              <h2 className="text-[12px] font-semibold text-text-main uppercase tracking-wider flex items-center gap-2">
-                <CheckCircle2 className="w-4 h-4 text-brand" />
-                {isThermal ? 'Response Recommendations' : 'Recovery Recommendations'}
-              </h2>
-              {Array.isArray(record.recommendations) && record.recommendations.length > 0 ? (
-                <ul className="space-y-2.5 text-[13px] text-text-sec">
-                  {record.recommendations.map((rec, idx) => (
-                    <li key={idx} className="flex items-start gap-2.5">
-                      <span className="w-5 h-5 rounded bg-brand-soft text-brand font-semibold text-[11px] flex items-center justify-center shrink-0 mt-0.5">
-                        {idx + 1}
-                      </span>
-                      <span className="leading-relaxed">{rec}</span>
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                <p className="text-[13px] text-text-muted">
-                  No additional recommendations were recorded for this report.
-                </p>
-              )}
-            </div>
-
-            <div className="bg-bg-charcoal border border-border-dark rounded-lg p-5 space-y-3">
-              <h2 className="text-[12px] font-semibold text-text-main uppercase tracking-wider">Analysis Metadata</h2>
-              <dl className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-[12px]">
-                <div className="bg-bg-surface rounded p-2.5 border border-border-dark">
-                  <dt className="text-text-muted uppercase text-[10px]">Analysis ID</dt>
-                  <dd className="font-mono font-medium text-text-main break-all mt-0.5">{record.analysisId || record._id}</dd>
-                </div>
-                <div className="bg-bg-surface rounded p-2.5 border border-border-dark">
-                  <dt className="text-text-muted uppercase text-[10px]">Database Object ID</dt>
-                  <dd className="font-mono text-text-sec break-all mt-0.5">{record._id}</dd>
-                </div>
-                <div className="bg-bg-surface rounded p-2.5 border border-border-dark">
-                  <dt className="text-text-muted uppercase text-[10px]">AI Provider / Model</dt>
-                  <dd className="font-medium text-text-main mt-0.5">
-                    {record.metadata?.provider
-                      ? `${record.metadata.provider} (${record.metadata.model || 'default'})`
-                      : 'Unavailable'}
-                  </dd>
-                </div>
-                <div className="bg-bg-surface rounded p-2.5 border border-border-dark">
-                  <dt className="text-text-muted uppercase text-[10px]">Processing Duration</dt>
-                  <dd className="font-medium text-text-main tabular-nums mt-0.5">
-                    {record.metadata?.processingTimeMs ? `${record.metadata.processingTimeMs} ms` : 'Unavailable'}
-                  </dd>
-                </div>
-                <div className="bg-bg-surface rounded p-2.5 border border-border-dark">
-                  <dt className="text-text-muted uppercase text-[10px]">Created At</dt>
-                  <dd className="text-text-main mt-0.5">{formatDateTime(record.createdAt)}</dd>
-                </div>
-                <div className="bg-bg-surface rounded p-2.5 border border-border-dark">
-                  <dt className="text-text-muted uppercase text-[10px]">Source File Size</dt>
-                  <dd className="text-text-main mt-0.5">
-                    {isThermal
-                      ? formatBytes(record.metadata?.fileSizeBytes)
-                      : record.metadata?.beforeSizeBytes || record.metadata?.afterSizeBytes
-                      ? `Before ${formatBytes(record.metadata.beforeSizeBytes)} / After ${formatBytes(record.metadata.afterSizeBytes)}`
-                      : 'Unavailable'}
-                  </dd>
-                </div>
-              </dl>
-            </div>
+          {/* Recommendations */}
+          <div className="bg-bg-charcoal border border-border-dark rounded-lg p-5 space-y-3">
+            <h2 className="text-[12px] font-semibold text-text-main uppercase tracking-wider flex items-center gap-2">
+              <CheckCircle2 className="w-4 h-4 text-brand" />
+              {isThermal ? 'Response Recommendations' : 'Recovery Recommendations'}
+            </h2>
+            {Array.isArray(record.recommendations) && record.recommendations.length > 0 ? (
+              <ul className="space-y-2.5 text-[13px] text-text-sec">
+                {record.recommendations.map((rec, idx) => (
+                  <li key={idx} className="flex items-start gap-2.5">
+                    <span className="w-5 h-5 rounded bg-brand-soft text-brand font-semibold text-[11px] flex items-center justify-center shrink-0 mt-0.5">
+                      {idx + 1}
+                    </span>
+                    <span className="leading-relaxed">{rec}</span>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="text-[13px] text-text-muted">
+                No additional recommendations were recorded for this report.
+              </p>
+            )}
           </div>
         </div>
       )}
