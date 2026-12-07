@@ -1,9 +1,30 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
+import { ImageOff } from 'lucide-react';
 
 const InteractiveImageViewer = ({ src, alt, boxes = [] }) => {
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    setFailed(false);
+  }, [src]);
+
+  if (!src || failed) {
+    return (
+      <div className="rounded-lg bg-bg-deep border border-dashed border-border-dark flex flex-col items-center justify-center gap-2 min-h-[300px] px-4 text-center text-text-muted">
+        <ImageOff className="w-6 h-6 opacity-60" />
+        <span className="text-[12px]">Image file is unavailable on the server.</span>
+      </div>
+    );
+  }
+
   return (
     <div className="relative rounded-lg overflow-hidden bg-bg-deep border border-border-dark flex items-center justify-center min-h-[300px] group">
-      <img src={src} alt={alt} className="max-h-[600px] w-auto object-contain" />
+      <img
+        src={src}
+        alt={alt}
+        className="max-h-[600px] w-auto object-contain"
+        onError={() => setFailed(true)}
+      />
 
       {/* If the backend returns bounding boxes (ymin, xmin, ymax, xmax from 0-1) */}
       {boxes.map((box, idx) => {

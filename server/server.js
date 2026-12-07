@@ -4,7 +4,8 @@ const dotenv = require('dotenv');
 const path = require('path');
 const fs = require('fs');
 const multer = require('multer');
-const { connectDB, isDbConnected, getLastDbError } = require('./utils/db');
+const { connectDB, isDbConnected, getLastDbError, ensureDbConnected } = require('./utils/db');
+const { findAndCacheStoredImage } = require('./utils/imageStorage');
 
 dotenv.config();
 
@@ -18,7 +19,23 @@ fs.mkdirSync(uploadsDir, { recursive: true });
 app.use(cors());
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
-app.use('/uploads', express.static(uploadsDir));
+app.use('/uploads', express.static(uploadsDir, { maxAge: '365d' }));
+app.get('/uploads/:filename', ensureDbConnected, async (req, res, next) => {
+  try {
+    const stored = await findAndCacheStoredImage(req.params.filename, uploadsDir);
+    if (!stored) {
+      res.setHeader('Cache-Control', 'no-store');
+      return res.status(404).json({ message: 'Image file unavailable on server.' });
+    }
+
+    res.setHeader('Content-Type', stored.mimeType);
+    res.setHeader('Content-Length', stored.buffer.length);
+    res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+    return res.status(200).send(stored.buffer);
+  } catch (error) {
+    return next(error);
+  }
+});
 
 // Initiate MongoDB connection on startup
 connectDB()

@@ -1,0 +1,43 @@
+[33mcommit 4b580bc37da448f413d0a11c5a41199a200e4684[m[33m ([m[1;36mHEAD[m[33m -> [m[1;32mmain[m[33m, [m[1;31morigin/main[m[33m)[m
+Author: somu <239x1a0554@gprec.ac.in>
+Date:   Sun Dec 6 11:15:06 2026 +0530
+
+    Redesign Dashboard and History archive with persistent reports and PDF export
+
+ client/index.html                                |   8 [32m+[m[31m-[m
+ client/src/App.jsx                               |   3 [32m+[m
+ client/src/components/shared/ImageComparison.jsx | 102 [32m++[m[31m-[m
+ client/src/components/shared/SafeImage.jsx       |  52 [32m++[m
+ client/src/components/ui/StatusBadge.jsx         |   9 [32m+[m[31m-[m
+ client/src/index.css                             |  22 [32m+[m[31m-[m
+ client/src/layouts/MainLayout.jsx                | 272 [32m+++[m[31m-----[m
+ client/src/pages/AnalysisDetails.jsx             | 773 [32m+++++++++++++++++++++++[m
+ client/src/pages/BuildingDamage.jsx              |  53 [32m+[m[31m-[m
+ client/src/pages/Dashboard.jsx                   | 575 [32m+++++++++++[m[31m------[m
+ client/src/pages/History.jsx                     | 576 [32m+++++++++++[m[31m------[m
+ client/src/pages/ThermalDetection.jsx            |  36 [32m+[m[31m-[m
+ client/src/services/apiClient.js                 |  45 [32m++[m
+ client/src/services/damageApi.js                 |  19 [32m+[m[31m-[m
+ client/src/services/dashboardApi.js              |   7 [32m+[m[31m-[m
+ client/src/services/historyApi.js                |  35 [32m+[m
+ client/src/services/thermalApi.js                |  19 [32m+[m[31m-[m
+ server/controllers/damageController.js           | 100 [32m++[m[31m-[m
+ server/controllers/dashboardController.js        |  93 [32m++[m[31m-[m
+ server/controllers/historyController.js          | 231 [32m+++++++[m
+ server/controllers/thermalController.js          |  93 [32m++[m[31m-[m
+ server/middleware/upload.js                      |  23 [32m+[m[31m-[m
+ server/models/DamageAnalysis.js                  | 104 [32m++[m[31m-[m
+ server/models/ThermalAnalysis.js                 |  79 [32m++[m[31m-[m
+ server/routes/damageRoutes.js                    |  20 [32m+[m[31m-[m
+ server/routes/dashboardRoutes.js                 |   4 [32m+[m[31m-[m
+ server/routes/historyRoutes.js                   |  12 [32m+[m
+ server/routes/thermalRoutes.js                   |   8 [32m+[m[31m-[m
+ server/server.js                                 |  57 [32m+[m[31m-[m
+ server/services/geminiDamageService.js           | 125 [32m+++[m[31m-[m
+ server/services/geminiThermalService.js          |  72 [32m++[m[31m-[m
+ server/services/groqFallbackService.js           |  31 [32m+[m[31m-[m
+ server/utils/analysisLookup.js                   |  64 [32m++[m
+ server/utils/analysisSerializer.js               | 226 [32m+++++++[m
+ server/utils/db.js                               |  88 [32m+++[m
+ server/utils/pdfGenerator.js                     | 262 [32m++++++++[m
+ 36 files changed, 3451 insertions(+), 847 deletions(-)

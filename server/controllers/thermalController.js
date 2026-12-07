@@ -2,9 +2,11 @@ const ThermalAnalysis = require('../models/ThermalAnalysis');
 const geminiThermalService = require('../services/geminiThermalService');
 const { serializeThermalRecord } = require('../utils/analysisSerializer');
 const { findRecordByIdOrAnalysisId, computeFilesHash, cleanupFiles } = require('../utils/analysisLookup');
+const { saveFilesToDb, deleteStoredImages } = require('../utils/imageStorage');
 
 exports.analyzeThermalImage = async (req, res, next) => {
   const uploadedPath = req.file ? req.file.path : null;
+  let persistedFilenames = [];
 
   try {
     if (!req.file) {
@@ -36,6 +38,7 @@ exports.analyzeThermalImage = async (req, res, next) => {
     }
 
     const aiResult = await geminiThermalService.analyzeThermal(uploadedPath);
+    persistedFilenames = await saveFilesToDb([req.file]);
     const relativeImagePath = `uploads/${req.file.filename}`;
 
     const analysis = new ThermalAnalysis({
@@ -63,6 +66,7 @@ exports.analyzeThermalImage = async (req, res, next) => {
     const saved = await analysis.save();
     return res.status(201).json(serializeThermalRecord(saved));
   } catch (error) {
+    await deleteStoredImages(persistedFilenames);
     cleanupFiles([uploadedPath]);
     return next(error);
   }

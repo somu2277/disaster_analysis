@@ -2,11 +2,13 @@ const DamageAnalysis = require('../models/DamageAnalysis');
 const geminiDamageService = require('../services/geminiDamageService');
 const { serializeDamageRecord } = require('../utils/analysisSerializer');
 const { findRecordByIdOrAnalysisId, computeFilesHash, cleanupFiles } = require('../utils/analysisLookup');
+const { saveFilesToDb, deleteStoredImages } = require('../utils/imageStorage');
 
 exports.analyzeDamage = async (req, res, next) => {
   const beforeFile = req.files?.beforeImage?.[0] || null;
   const afterFile = req.files?.afterImage?.[0] || null;
   const uploadedPaths = [beforeFile?.path, afterFile?.path].filter(Boolean);
+  let persistedFilenames = [];
 
   try {
     if (!beforeFile || !afterFile) {
@@ -38,6 +40,7 @@ exports.analyzeDamage = async (req, res, next) => {
     }
 
     const aiResult = await geminiDamageService.analyzeDamage(beforeFile.path, afterFile.path);
+    persistedFilenames = await saveFilesToDb([beforeFile, afterFile]);
 
     const analysis = new DamageAnalysis({
       beforeImagePath: `uploads/${beforeFile.filename}`,
@@ -73,6 +76,7 @@ exports.analyzeDamage = async (req, res, next) => {
     const saved = await analysis.save();
     return res.status(201).json(serializeDamageRecord(saved));
   } catch (error) {
+    await deleteStoredImages(persistedFilenames);
     cleanupFiles(uploadedPaths);
     return next(error);
   }
