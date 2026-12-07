@@ -1,5 +1,6 @@
 const { GoogleGenAI, Type } = require('@google/genai');
 const {
+  DETERMINISTIC_SEED,
   toGeminiPart,
   parseJsonResponse,
   clampNumber,
@@ -15,8 +16,8 @@ const VALID_SEVERITY_LEVELS = new Set(['NO DAMAGE', 'LOW', 'MEDIUM', 'HIGH', 'CR
 
 const DAMAGE_PROMPT = `Analyze these BEFORE and AFTER disaster images for building damage assessment.
 Your task:
-1. Match buildings between the BEFORE and AFTER images.
-2. Count the total buildings and damaged buildings.
+1. Scan systematically from left to right and top to bottom to match distinct buildings between the BEFORE and AFTER images.
+2. Count the total buildings and damaged buildings consistently.
 3. Classify each building into NO DAMAGE (0-10%), LOW (11-30%), MEDIUM (31-60%), HIGH (61-100%), or UNCERTAIN.
 4. Calculate an estimated visual damage rate for each building and an overallDamageRate.
 5. Provide a confidence score (0 to 1) for each building.
@@ -329,6 +330,9 @@ exports.analyzeDamage = async (beforeImagePath, afterImagePath) => {
         model,
         contents: [DAMAGE_PROMPT, 'BEFORE IMAGE:', beforePart, 'AFTER IMAGE:', afterPart],
         config: {
+          temperature: 0,
+          topP: 1,
+          seed: DETERMINISTIC_SEED,
           responseMimeType: 'application/json',
           responseSchema: damageSchema
         }

@@ -1,6 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 const StoredImage = require('../models/StoredImage');
+const { cleanupFiles } = require('./analysisLookup');
 
 const SAFE_FILENAME_REGEX = /^[a-zA-Z0-9._-]+$/;
 
@@ -106,9 +107,46 @@ async function findAndCacheStoredImage(rawFilename, uploadsDir) {
   };
 }
 
+/**
+ * Reuse stored image paths when already present in MongoDB, or persist newly uploaded files.
+ */
+async function resolveOrSaveImagePaths(entries = []) {
+  const filesToSave = [];
+  const redundantPaths = [];
+  const resolvedPaths = [];
+
+  for (const entry of entries) {
+    const existingPath = entry?.existingPath || null;
+    const file = entry?.file || null;
+    const existingName = existingPath ? getSafeFilename(existingPath) : null;
+    const hasExisting = existingName ? Boolean(await StoredImage.exists({ filename: existingName })) : false;
+
+    if (hasExisting) {
+      resolvedPaths.push(`uploads/${existingName}`);
+      if (file?.path) {
+        redundantPaths.push(file.path);
+      }
+    } else if (file) {
+      filesToSave.push(file);
+      resolvedPaths.push(`uploads/${file.filename}`);
+    } else {
+      resolvedPaths.push(existingPath);
+    }
+  }
+
+  const persistedFilenames = await saveFilesToDb(filesToSave);
+  cleanupFiles(redundantPaths);
+
+  return {
+    paths: resolvedPaths,
+    persistedFilenames
+  };
+}
+
 module.exports = {
   getSafeFilename,
   saveFilesToDb,
   deleteStoredImages,
-  findAndCacheStoredImage
+  findAndCacheStoredImage,
+  resolveOrSaveImagePaths
 };

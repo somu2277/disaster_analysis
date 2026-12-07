@@ -65,6 +65,7 @@ const DamageAnalysisSchema = new mongoose.Schema(
       provider: { type: String },
       model: { type: String },
       processingTimeMs: { type: Number },
+      cacheVersion: { type: String },
       beforeFilename: { type: String },
       afterFilename: { type: String },
       beforeSizeBytes: { type: Number },

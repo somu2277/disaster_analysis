@@ -1,14 +1,16 @@
 const DamageAnalysis = require('../models/DamageAnalysis');
 const geminiDamageService = require('../services/geminiDamageService');
+const { DETERMINISTIC_CACHE_VERSION } = require('../services/groqFallbackService');
 const { serializeDamageRecord } = require('../utils/analysisSerializer');
 const { findRecordByIdOrAnalysisId, computeFilesHash, cleanupFiles } = require('../utils/analysisLookup');
-const { saveFilesToDb, deleteStoredImages } = require('../utils/imageStorage');
+const { saveFilesToDb, deleteStoredImages, resolveOrSaveImagePaths } = require('../utils/imageStorage');
 
 exports.analyzeDamage = async (req, res, next) => {
   const beforeFile = req.files?.beforeImage?.[0] || null;
   const afterFile = req.files?.afterImage?.[0] || null;
   const uploadedPaths = [beforeFile?.path, afterFile?.path].filter(Boolean);
   let persistedFilenames = [];
+  const startedAt = Date.now();
 
   try {
     if (!beforeFile || !afterFile) {
@@ -39,33 +41,80 @@ exports.analyzeDamage = async (req, res, next) => {
       }
     }
 
-    const aiResult = await geminiDamageService.analyzeDamage(beforeFile.path, afterFile.path);
-    persistedFilenames = await saveFilesToDb([beforeFile, afterFile]);
+    // Reuse prior deterministic result for identical before/after image pairs
+    const cachedMatch = await DamageAnalysis.findOne({
+      requestHash,
+      status: 'COMPLETED',
+      'metadata.cacheVersion': DETERMINISTIC_CACHE_VERSION
+    }).sort({ createdAt: -1 });
+
+    let prediction;
+    let beforeImagePath;
+    let afterImagePath;
+
+    if (cachedMatch) {
+      const cached = cachedMatch.toObject();
+      const resolved = await resolveOrSaveImagePaths([
+        { existingPath: cached.beforeImagePath, file: beforeFile },
+        { existingPath: cached.afterImagePath, file: afterFile }
+      ]);
+      persistedFilenames = resolved.persistedFilenames;
+      [beforeImagePath, afterImagePath] = resolved.paths;
+      prediction = {
+        totalBuildings: cached.totalBuildings,
+        damagedBuildings: cached.damagedBuildings,
+        damageDistribution: {
+          noDamage: cached.noDamage,
+          low: cached.lowDamage,
+          medium: cached.mediumDamage,
+          high: cached.highDamage,
+          uncertain: cached.uncertain
+        },
+        overallDamageRate: cached.overallDamageRate,
+        damageClassification: cached.damageClassification,
+        severityLevel: cached.severityLevel,
+        confidenceScore: cached.confidenceScore,
+        summary: cached.summary,
+        recommendations: cached.recommendations,
+        buildings: cached.buildings,
+        _meta: {
+          provider: cached.metadata?.provider || 'cached',
+          model: cached.metadata?.model || 'deterministic-cache',
+          processingTimeMs: Date.now() - startedAt
+        }
+      };
+    } else {
+      prediction = await geminiDamageService.analyzeDamage(beforeFile.path, afterFile.path);
+      persistedFilenames = await saveFilesToDb([beforeFile, afterFile]);
+      beforeImagePath = `uploads/${beforeFile.filename}`;
+      afterImagePath = `uploads/${afterFile.filename}`;
+    }
 
     const analysis = new DamageAnalysis({
-      beforeImagePath: `uploads/${beforeFile.filename}`,
-      afterImagePath: `uploads/${afterFile.filename}`,
-      totalBuildings: aiResult.totalBuildings,
-      damagedBuildings: aiResult.damagedBuildings,
-      noDamage: aiResult.damageDistribution.noDamage,
-      lowDamage: aiResult.damageDistribution.low,
-      mediumDamage: aiResult.damageDistribution.medium,
-      highDamage: aiResult.damageDistribution.high,
-      uncertain: aiResult.damageDistribution.uncertain,
-      overallDamageRate: aiResult.overallDamageRate,
-      damageClassification: aiResult.damageClassification,
-      severityLevel: aiResult.severityLevel,
-      confidenceScore: aiResult.confidenceScore,
-      summary: aiResult.summary,
-      recommendations: aiResult.recommendations,
-      buildings: aiResult.buildings,
+      beforeImagePath,
+      afterImagePath,
+      totalBuildings: prediction.totalBuildings,
+      damagedBuildings: prediction.damagedBuildings,
+      noDamage: prediction.damageDistribution.noDamage,
+      lowDamage: prediction.damageDistribution.low,
+      mediumDamage: prediction.damageDistribution.medium,
+      highDamage: prediction.damageDistribution.high,
+      uncertain: prediction.damageDistribution.uncertain,
+      overallDamageRate: prediction.overallDamageRate,
+      damageClassification: prediction.damageClassification,
+      severityLevel: prediction.severityLevel,
+      confidenceScore: prediction.confidenceScore,
+      summary: prediction.summary,
+      recommendations: prediction.recommendations,
+      buildings: prediction.buildings,
       status: 'COMPLETED',
       requestHash,
       idempotencyKey,
       metadata: {
-        provider: aiResult._meta?.provider,
-        model: aiResult._meta?.model,
-        processingTimeMs: aiResult._meta?.processingTimeMs,
+        provider: prediction._meta?.provider,
+        model: prediction._meta?.model,
+        processingTimeMs: prediction._meta?.processingTimeMs,
+        cacheVersion: DETERMINISTIC_CACHE_VERSION,
         beforeFilename: beforeFile.originalname,
         afterFilename: afterFile.originalname,
         beforeSizeBytes: beforeFile.size,

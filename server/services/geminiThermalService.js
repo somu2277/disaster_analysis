@@ -1,5 +1,6 @@
 const { GoogleGenAI, Type } = require('@google/genai');
 const {
+  DETERMINISTIC_SEED,
   toGeminiPart,
   parseJsonResponse,
   normalizeConfidence,
@@ -15,8 +16,8 @@ const VALID_RISK_LEVELS = new Set(['LOW', 'MEDIUM', 'HIGH', 'CRITICAL', 'UNKNOWN
 const THERMAL_PROMPT = `Analyze this thermal image for disaster intelligence.
 Your task:
 1. Determine if humans are present.
-2. Count the number of humans.
-3. Provide approximate body regions visible.
+2. Scan systematically from foreground/left to right and count ONLY clearly distinguishable human figures (do not guess ambiguous distant background shapes or double-count overlapping limbs).
+3. Provide approximate body regions visible for each counted person.
 4. ONLY if reliable temperature information is available in the image, provide the temperature value (in Celsius). If unavailable, explicitly set temperatureAvailable to false and temperature to null. Do NOT hallucinate temperature measurements from standard colorized thermal images unless a scale/measurement is provided.
 5. Determine per-person status: normal (if normal temp or seems fine), elevated/attention (if high temp or seems in distress), or unknown.
 6. Provide a confidence score (0 to 1) for each person.
@@ -176,6 +177,9 @@ exports.analyzeThermal = async (imagePath) => {
         model,
         contents: [THERMAL_PROMPT, imagePart],
         config: {
+          temperature: 0,
+          topP: 1,
+          seed: DETERMINISTIC_SEED,
           responseMimeType: 'application/json',
           responseSchema: thermalSchema
         }

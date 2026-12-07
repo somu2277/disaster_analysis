@@ -1,12 +1,14 @@
 const ThermalAnalysis = require('../models/ThermalAnalysis');
 const geminiThermalService = require('../services/geminiThermalService');
+const { DETERMINISTIC_CACHE_VERSION } = require('../services/groqFallbackService');
 const { serializeThermalRecord } = require('../utils/analysisSerializer');
 const { findRecordByIdOrAnalysisId, computeFilesHash, cleanupFiles } = require('../utils/analysisLookup');
-const { saveFilesToDb, deleteStoredImages } = require('../utils/imageStorage');
+const { saveFilesToDb, deleteStoredImages, resolveOrSaveImagePaths } = require('../utils/imageStorage');
 
 exports.analyzeThermalImage = async (req, res, next) => {
   const uploadedPath = req.file ? req.file.path : null;
   let persistedFilenames = [];
+  const startedAt = Date.now();
 
   try {
     if (!req.file) {
@@ -37,26 +39,60 @@ exports.analyzeThermalImage = async (req, res, next) => {
       }
     }
 
-    const aiResult = await geminiThermalService.analyzeThermal(uploadedPath);
-    persistedFilenames = await saveFilesToDb([req.file]);
-    const relativeImagePath = `uploads/${req.file.filename}`;
+    // Reuse prior deterministic result for identical image bytes to guarantee consistent outputs
+    const cachedMatch = await ThermalAnalysis.findOne({
+      requestHash,
+      status: 'COMPLETED',
+      'metadata.cacheVersion': DETERMINISTIC_CACHE_VERSION
+    }).sort({ createdAt: -1 });
+
+    let prediction;
+    let relativeImagePath;
+
+    if (cachedMatch) {
+      const cached = cachedMatch.toObject();
+      const resolved = await resolveOrSaveImagePaths([
+        { existingPath: cached.imagePath, file: req.file }
+      ]);
+      persistedFilenames = resolved.persistedFilenames;
+      relativeImagePath = resolved.paths[0];
+      prediction = {
+        peopleDetected: cached.peopleDetected,
+        people: cached.people,
+        overallStatus: cached.overallStatus,
+        riskLevel: cached.riskLevel,
+        confidenceScore: cached.confidenceScore,
+        aiExplanation: cached.aiExplanation,
+        recommendations: cached.recommendations,
+        _meta: {
+          provider: cached.metadata?.provider || 'cached',
+          model: cached.metadata?.model || 'deterministic-cache',
+          processingTimeMs: Date.now() - startedAt
+        }
+      };
+    } else {
+      prediction = await geminiThermalService.analyzeThermal(uploadedPath);
+      persistedFilenames = await saveFilesToDb([req.file]);
+      relativeImagePath = `uploads/${req.file.filename}`;
+    }
 
     const analysis = new ThermalAnalysis({
       imagePath: relativeImagePath,
-      peopleDetected: aiResult.peopleDetected,
-      people: aiResult.people,
-      overallStatus: aiResult.overallStatus,
-      riskLevel: aiResult.riskLevel,
-      confidenceScore: aiResult.confidenceScore,
-      aiExplanation: aiResult.aiExplanation,
-      recommendations: aiResult.recommendations,
+      peopleDetected: prediction.peopleDetected,
+      people: prediction.people,
+      overallStatus: prediction.overallStatus,
+      riskLevel: prediction.riskLevel,
+      confidenceScore: prediction.confidenceScore,
+      aiExplanation: prediction.aiExplanation,
+      recommendations: prediction.recommendations,
       status: 'COMPLETED',
       requestHash,
       idempotencyKey,
       metadata: {
-        provider: aiResult._meta?.provider,
-        model: aiResult._meta?.model,
-        processingTimeMs: aiResult._meta?.processingTimeMs,
+        provider: prediction._meta?.provider,
+        model: prediction._meta?.model,
+        processingTimeMs: prediction._meta?.processingTimeMs,
+        cacheVersion: DETERMINISTIC_CACHE_VERSION,
         originalFilename: req.file.originalname,
         fileSizeBytes: req.file.size,
         mimeType: req.file.mimetype

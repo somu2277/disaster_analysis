@@ -5,6 +5,8 @@ const GROQ_API_URL = 'https://api.groq.com/openai/v1/chat/completions';
 const GROQ_VISION_MODEL = process.env.GROQ_VISION_MODEL || 'qwen/qwen3.8-27b';
 const GROQ_TIMEOUT_MS = 45000;
 const GROQ_MAX_BASE64_BYTES = 4 * 1024 * 1024;
+const DETERMINISTIC_SEED = 42;
+const DETERMINISTIC_CACHE_VERSION = 'v2-det';
 
 const MIME_TYPES = {
   '.png': 'image/png',
@@ -210,7 +212,8 @@ async function callGroqVision({ prompt, images, schemaName, jsonSchema }) {
     const body = {
       model: GROQ_VISION_MODEL,
       messages,
-      temperature: 0.1,
+      temperature: 0,
+      top_p: 1,
       max_tokens: 4096,
       response_format: attempt.response_format
     };
@@ -321,6 +324,8 @@ async function runWithGeminiFallback({ runGemini, groqOptions, normalize, label 
 }
 
 module.exports = {
+  DETERMINISTIC_SEED,
+  DETERMINISTIC_CACHE_VERSION,
   toGeminiPart,
   parseJsonResponse,
   clampNumber,

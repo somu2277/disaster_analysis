@@ -52,6 +52,7 @@ const ThermalAnalysisSchema = new mongoose.Schema(
       provider: { type: String },
       model: { type: String },
       processingTimeMs: { type: Number },
+      cacheVersion: { type: String },
       originalFilename: { type: String },
       fileSizeBytes: { type: Number },
       mimeType: { type: String }

@@ -33,7 +33,9 @@ function computeFilesHash(filePaths) {
   const hash = crypto.createHash('sha256');
   for (const filePath of filePaths) {
     if (filePath && fs.existsSync(filePath)) {
-      hash.update(fs.readFileSync(filePath));
+      const buf = fs.readFileSync(filePath);
+      hash.update(`${buf.length}:`);
+      hash.update(buf);
     }
   }
   return hash.digest('hex');
