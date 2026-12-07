@@ -3,14 +3,13 @@ const geminiDamageService = require('../services/geminiDamageService');
 const { DETERMINISTIC_CACHE_VERSION } = require('../services/groqFallbackService');
 const { serializeDamageRecord } = require('../utils/analysisSerializer');
 const { findRecordByIdOrAnalysisId, computeFilesHash, cleanupFiles } = require('../utils/analysisLookup');
-const { saveFilesToDb, deleteStoredImages, resolveOrSaveImagePaths } = require('../utils/imageStorage');
+const { saveFilesToDb, deleteStoredImages } = require('../utils/imageStorage');
 
 exports.analyzeDamage = async (req, res, next) => {
   const beforeFile = req.files?.beforeImage?.[0] || null;
   const afterFile = req.files?.afterImage?.[0] || null;
   const uploadedPaths = [beforeFile?.path, afterFile?.path].filter(Boolean);
   let persistedFilenames = [];
-  const startedAt = Date.now();
 
   try {
     if (!beforeFile || !afterFile) {
@@ -18,81 +17,42 @@ exports.analyzeDamage = async (req, res, next) => {
       return res.status(400).json({ message: 'Please upload both BEFORE and AFTER images.' });
     }
 
+    const forceReanalyze =
+      String(req.query.forceReanalyze || req.body?.forceReanalyze || '').toLowerCase() === 'true';
+
     const idempotencyKey = (req.get('Idempotency-Key') || '').trim() || undefined;
-    if (idempotencyKey) {
+    if (idempotencyKey && !forceReanalyze) {
       const existingByKey = await DamageAnalysis.findOne({ idempotencyKey });
       if (existingByKey) {
         cleanupFiles(uploadedPaths);
-        return res.status(200).json(serializeDamageRecord(existingByKey));
+        return res.status(200).json(serializeDamageRecord(existingByKey, { cached: true }));
       }
     }
 
-    const requestHash = computeFilesHash([beforeFile.path, afterFile.path]);
+    const requestHash = computeFilesHash([beforeFile.path, afterFile.path], `damage|${DETERMINISTIC_CACHE_VERSION}`);
 
-    if (!idempotencyKey) {
-      const recentCutoff = new Date(Date.now() - 8000);
-      const recentDuplicate = await DamageAnalysis.findOne({
+    if (!forceReanalyze) {
+      const cachedMatch = await DamageAnalysis.findOne({
         requestHash,
-        createdAt: { $gte: recentCutoff }
-      });
-      if (recentDuplicate) {
+        status: 'COMPLETED'
+      }).sort({ version: -1, createdAt: -1 });
+
+      if (cachedMatch) {
         cleanupFiles(uploadedPaths);
-        return res.status(200).json(serializeDamageRecord(recentDuplicate));
+        return res.status(200).json(serializeDamageRecord(cachedMatch, { cached: true }));
       }
     }
 
-    // Reuse prior deterministic result for identical before/after image pairs
-    const cachedMatch = await DamageAnalysis.findOne({
-      requestHash,
-      status: 'COMPLETED',
-      'metadata.cacheVersion': DETERMINISTIC_CACHE_VERSION
-    }).sort({ createdAt: -1 });
+    const existingVersions = await DamageAnalysis.countDocuments({ requestHash });
+    const nextVersion = existingVersions + 1;
 
-    let prediction;
-    let beforeImagePath;
-    let afterImagePath;
-
-    if (cachedMatch) {
-      const cached = cachedMatch.toObject();
-      const resolved = await resolveOrSaveImagePaths([
-        { existingPath: cached.beforeImagePath, file: beforeFile },
-        { existingPath: cached.afterImagePath, file: afterFile }
-      ]);
-      persistedFilenames = resolved.persistedFilenames;
-      [beforeImagePath, afterImagePath] = resolved.paths;
-      prediction = {
-        totalBuildings: cached.totalBuildings,
-        damagedBuildings: cached.damagedBuildings,
-        damageDistribution: {
-          noDamage: cached.noDamage,
-          low: cached.lowDamage,
-          medium: cached.mediumDamage,
-          high: cached.highDamage,
-          uncertain: cached.uncertain
-        },
-        overallDamageRate: cached.overallDamageRate,
-        damageClassification: cached.damageClassification,
-        severityLevel: cached.severityLevel,
-        confidenceScore: cached.confidenceScore,
-        summary: cached.summary,
-        recommendations: cached.recommendations,
-        buildings: cached.buildings,
-        _meta: {
-          provider: cached.metadata?.provider || 'cached',
-          model: cached.metadata?.model || 'deterministic-cache',
-          processingTimeMs: Date.now() - startedAt
-        }
-      };
-    } else {
-      prediction = await geminiDamageService.analyzeDamage(beforeFile.path, afterFile.path);
-      persistedFilenames = await saveFilesToDb([beforeFile, afterFile]);
-      beforeImagePath = `uploads/${beforeFile.filename}`;
-      afterImagePath = `uploads/${afterFile.filename}`;
-    }
+    const prediction = await geminiDamageService.analyzeDamage(beforeFile.path, afterFile.path);
+    persistedFilenames = await saveFilesToDb([beforeFile, afterFile]);
 
     const analysis = new DamageAnalysis({
-      beforeImagePath,
-      afterImagePath,
+      version: nextVersion,
+      beforeImagePath: `uploads/${beforeFile.filename}`,
+      afterImagePath: `uploads/${afterFile.filename}`,
       totalBuildings: prediction.totalBuildings,
       damagedBuildings: prediction.damagedBuildings,
       noDamage: prediction.damageDistribution.noDamage,
@@ -107,6 +67,10 @@ exports.analyzeDamage = async (req, res, next) => {
       summary: prediction.summary,
       recommendations: prediction.recommendations,
       buildings: prediction.buildings,
+      isEstimatedByLlm: true,
+      radiometric: false,
+      isMocked: false,
+      consistencyValidated: true,
       status: 'COMPLETED',
       requestHash,
       idempotencyKey,
@@ -123,7 +87,7 @@ exports.analyzeDamage = async (req, res, next) => {
     });
 
     const saved = await analysis.save();
-    return res.status(201).json(serializeDamageRecord(saved));
+    return res.status(201).json(serializeDamageRecord(saved, { cached: false }));
   } catch (error) {
     await deleteStoredImages(persistedFilenames);
     cleanupFiles(uploadedPaths);
@@ -146,7 +110,7 @@ exports.getLatest = async (req, res, next) => {
 exports.getHistory = async (req, res, next) => {
   try {
     const history = await DamageAnalysis.find().sort({ createdAt: -1 });
-    return res.json(history.map(serializeDamageRecord));
+    return res.json(history.map((doc) => serializeDamageRecord(doc)));
   } catch (error) {
     return next(error);
   }

@@ -9,7 +9,6 @@ import {
   X,
   Info,
   CheckCircle2,
-  User,
   Thermometer,
   Users,
   ShieldAlert,
@@ -23,8 +22,16 @@ import StatusBadge from '../components/ui/StatusBadge';
 import SafeImage from '../components/shared/SafeImage';
 import ImageComparison from '../components/shared/ImageComparison';
 import InteractiveImageViewer from '../components/shared/InteractiveImageViewer';
+import HonestyBanners from '../components/shared/HonestyBanners';
+import ThermalReviewSection from '../components/shared/ThermalReviewSection';
 import { BuildingDamageRateChart, SeverityDistributionChart } from '../components/shared/DisasterCharts';
 import { ErrorState } from '../components/ui/StateComponents';
+import {
+  formatPeopleHeadline,
+  getEffectiveThermalSummary,
+  getTemperatureDisplay,
+  getDetectorSourceLabel
+} from '../utils/thermalDisplay';
 
 const formatDateTime = (dateString) => {
   if (!dateString) return 'Unavailable';
@@ -96,6 +103,10 @@ const ImageModal = ({ modalData, onClose }) => {
                 src={resolveAssetUrl(modalData.src)}
                 alt={modalData.title}
                 boxes={modalData.boxes}
+                imageWidth={modalData.imageWidth}
+                imageHeight={modalData.imageHeight}
+                isTrainedDetector={Boolean(modalData.isTrainedDetector)}
+                showLegend={Boolean(modalData.showLegend)}
               />
             </div>
           ) : (
@@ -188,9 +199,12 @@ const AnalysisDetails = () => {
   };
 
   const isThermal = record ? record.analysisType === 'thermal' || record.peopleDetected !== undefined : type === 'thermal';
-  const hasBoundingBoxes =
+  const thermalSummary = isThermal ? getEffectiveThermalSummary(record) : null;
+  const tempDisplay = isThermal ? getTemperatureDisplay(record) : null;
+  const hasThermalBoxes = isThermal && (thermalSummary?.activeBoxes?.length || 0) > 0;
+  const hasBuildingBoxes =
     !isThermal && Array.isArray(record?.buildings) && record.buildings.some((b) => Boolean(b.boundingBox));
-  const processedImageSource = record?.processedImagePath || (hasBoundingBoxes ? record.afterImagePath : null);
+  const processedImageSource = record?.processedImagePath || (hasBuildingBoxes ? record.afterImagePath : hasThermalBoxes ? record.imagePath : null);
 
   return (
     <div className="space-y-6 animate-in fade-in duration-300 pb-12">
@@ -223,14 +237,24 @@ const AnalysisDetails = () => {
               disabled={!processedImageSource}
               onClick={() =>
                 setModalData({
-                  title: hasBoundingBoxes ? 'AI Building Detection Overlay' : 'Processed Image',
+                  title: hasBuildingBoxes
+                    ? 'AI Building Detection Overlay'
+                    : hasThermalBoxes
+                      ? 'Thermal Person Detection Overlay'
+                      : 'Processed Image',
                   src: processedImageSource,
-                  boxes: hasBoundingBoxes
+                  imageWidth: thermalSummary?.aiSummary?.imageWidth,
+                  imageHeight: thermalSummary?.aiSummary?.imageHeight,
+                  isTrainedDetector: record?.detectorMode === 'trained_detector',
+                  showLegend: hasThermalBoxes,
+                  boxes: hasBuildingBoxes
                     ? record.buildings.map((b) => ({
                         ...b,
                         label: `B${b.buildingId} (${b.damageLevel})`
                       }))
-                    : undefined
+                    : hasThermalBoxes
+                      ? thermalSummary.activeBoxes
+                      : undefined
                 })
               }
               title={processedImageSource ? 'View processed/annotated image' : 'No processed image available for this scan'}
@@ -303,177 +327,58 @@ const AnalysisDetails = () => {
             </div>
           </div>
 
+          <HonestyBanners record={record} summary={isThermal ? thermalSummary : null} />
+
           {/* THERMAL DETAILS */}
           {isThermal && (
             <>
               {/* Key Metrics */}
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                <div className="bg-bg-charcoal border border-border-dark rounded-lg p-4">
+                <div className="bg-bg-charcoal border border-border-dark rounded-lg p-4 sm:col-span-2">
                   <div className="flex items-center gap-1.5 text-[11px] text-text-sec uppercase tracking-wider mb-1">
-                    <Users className="w-3.5 h-3.5 text-brand" /> Detection Count
+                    <Users className="w-3.5 h-3.5 text-brand" /> People Estimate {thermalSummary.humanReviewed ? '(Human Verified)' : ''}
                   </div>
-                  <div className="text-[26px] font-bold text-text-main tabular-nums">{record.peopleDetected}</div>
+                  <div className="text-[19px] sm:text-[21px] font-bold text-text-main tabular-nums">
+                    {formatPeopleHeadline(thermalSummary)}
+                  </div>
+                  <div className="text-[11px] text-text-muted mt-1">{getDetectorSourceLabel(record)}</div>
                 </div>
 
                 <div className="bg-bg-charcoal border border-border-dark rounded-lg p-4">
                   <div className="flex items-center gap-1.5 text-[11px] text-text-sec uppercase tracking-wider mb-1">
                     <Thermometer className="w-3.5 h-3.5 text-brand" /> Temperature Info
                   </div>
-                  <div className="text-[16px] font-semibold text-text-main mt-1 tabular-nums">
-                    {record.temperatureSummary?.available
-                      ? `${record.temperatureSummary.min}°C – ${record.temperatureSummary.max}°C`
-                      : 'Unavailable'}
+                  <div className="text-[14px] font-semibold text-text-main mt-1 tabular-nums">
+                    {tempDisplay.text}
                   </div>
                 </div>
 
                 <div className="bg-bg-charcoal border border-border-dark rounded-lg p-4">
-                  <div className="text-[11px] text-text-sec uppercase tracking-wider mb-1">Confidence Score</div>
-                  <div className="text-[26px] font-bold text-brand tabular-nums">
-                    {record.confidenceScore !== null && record.confidenceScore !== undefined
-                      ? `${Math.round(record.confidenceScore * 100)}%`
-                      : 'Unavailable'}
-                  </div>
-                </div>
-
-                <div className="bg-bg-charcoal border border-border-dark rounded-lg p-4">
-                  <div className="text-[11px] text-text-sec uppercase tracking-wider mb-1">Risk Assessment</div>
-                  <div className="mt-1.5 flex items-center gap-2">
-                    <StatusBadge status={record.riskLevel || 'LOW'} />
-                    <span className="text-[12px] text-text-muted uppercase">{record.overallStatus}</span>
+                  <div className="text-[11px] text-text-sec uppercase tracking-wider mb-1">Priority &amp; Uncertainty</div>
+                  <div className="mt-1.5 flex flex-wrap items-center gap-2">
+                    <StatusBadge status={record.riskLevel || 'MEDIUM'} />
+                    <StatusBadge status={`Uncertainty: ${thermalSummary.uncertainty}`} />
                   </div>
                 </div>
               </div>
 
-              {/* Images */}
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-                <div className="bg-bg-charcoal border border-border-dark rounded-lg p-5 space-y-3">
-                  <h2 className="text-[12px] font-semibold text-text-main uppercase tracking-wider">
-                    Original Thermal Image
-                  </h2>
-                  <SafeImage
-                    src={record.imagePath}
-                    alt="Original thermal scan"
-                    containerClassName="h-72 w-full rounded-lg"
-                    className="max-h-72 w-auto object-contain"
-                    onClick={(resolved) => setModalData({ title: 'Original Thermal Image', src: resolved })}
-                  />
-                </div>
-
-                <div className="bg-bg-charcoal border border-border-dark rounded-lg p-5 space-y-3">
-                  <h2 className="text-[12px] font-semibold text-text-main uppercase tracking-wider">
-                    Processed Thermal Image
-                  </h2>
-                  {record.processedImagePath ? (
-                    <SafeImage
-                      src={record.processedImagePath}
-                      alt="Processed thermal scan"
-                      containerClassName="h-72 w-full rounded-lg"
-                      className="max-h-72 w-auto object-contain"
-                      onClick={(resolved) => setModalData({ title: 'Processed Thermal Image', src: resolved })}
-                    />
-                  ) : (
-                    <div className="h-72 border border-dashed border-border-dark bg-bg-deep rounded-lg flex items-center justify-center text-center px-6 text-[13px] text-text-muted">
-                      No separate processed image overlay was generated for this thermal analysis.
-                    </div>
-                  )}
-                </div>
+              {/* Original Thermal Image & Annotated Review Section */}
+              <div className="bg-bg-charcoal border border-border-dark rounded-lg p-5">
+                <ThermalReviewSection
+                  record={record}
+                  imageSrc={resolveAssetUrl(record.imagePath)}
+                  onRecordUpdated={(updated) => setRecord(updated)}
+                />
               </div>
 
               {/* Complete AI Report */}
               <div className="bg-bg-charcoal border border-border-dark rounded-lg p-5 space-y-3">
                 <h2 className="text-[12px] font-semibold text-text-main uppercase tracking-wider flex items-center gap-2">
-                  <Info className="w-4 h-4 text-brand" /> Complete AI-Generated Report
+                  <Info className="w-4 h-4 text-brand" /> Summary Narrative (Detector-Grounded)
                 </h2>
                 <p className="text-[14px] text-text-sec leading-relaxed">
                   {record.aiExplanation || 'No narrative report stored for this analysis.'}
                 </p>
-              </div>
-
-              {/* Person Detection Results */}
-              <div className="bg-bg-charcoal border border-border-dark rounded-lg overflow-hidden">
-                <div className="px-5 py-4 border-b border-border-dark bg-bg-surface">
-                  <h2 className="text-[12px] font-semibold text-text-main uppercase tracking-wider">
-                    Person Detection Results
-                  </h2>
-                </div>
-
-                {Array.isArray(record.people) && record.people.length > 0 ? (
-                  <>
-                    <div className="hidden md:block overflow-x-auto">
-                      <table className="w-full text-left border-collapse">
-                        <thead>
-                          <tr className="border-b border-border-dark bg-bg-surface/60 text-text-sec text-[11px] uppercase tracking-wider">
-                            <th className="px-5 py-3 font-semibold">Person</th>
-                            <th className="px-5 py-3 font-semibold">Body Region</th>
-                            <th className="px-5 py-3 font-semibold">Temperature</th>
-                            <th className="px-5 py-3 font-semibold">Status</th>
-                            <th className="px-5 py-3 font-semibold">Confidence</th>
-                            <th className="px-5 py-3 font-semibold">Explanation</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-border-dark">
-                          {record.people.map((person, idx) => (
-                            <tr key={idx} className="hover:bg-bg-surface/50">
-                              <td className="px-5 py-3.5 text-[13px] font-medium text-text-main whitespace-nowrap">
-                                <span className="inline-flex items-center gap-1.5">
-                                  <User className="w-3.5 h-3.5 text-brand" />
-                                  Person {person.id < 10 ? `0${person.id}` : person.id}
-                                </span>
-                              </td>
-                              <td className="px-5 py-3.5 text-[13px] text-text-sec capitalize">{person.bodyRegion}</td>
-                              <td className="px-5 py-3.5 text-[13px] text-text-main tabular-nums">
-                                {person.temperatureAvailable ? `${person.temperature}°C` : 'Unavailable'}
-                              </td>
-                              <td className="px-5 py-3.5">
-                                <StatusBadge status={person.status} />
-                              </td>
-                              <td className="px-5 py-3.5 text-[13px] font-medium text-brand tabular-nums">
-                                {Math.round((person.confidence || 0) * 100)}%
-                              </td>
-                              <td className="px-5 py-3.5 text-[13px] text-text-sec">{person.explanation}</td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-
-                    <div className="md:hidden p-4 space-y-3">
-                      {record.people.map((person, idx) => (
-                        <div key={idx} className="bg-bg-deep border border-border-dark rounded-lg p-3.5 space-y-2">
-                          <div className="flex items-center justify-between">
-                            <span className="text-[13px] font-semibold text-text-main">
-                              Person {person.id < 10 ? `0${person.id}` : person.id}
-                            </span>
-                            <StatusBadge status={person.status} />
-                          </div>
-                          <div className="grid grid-cols-3 gap-2 text-[12px]">
-                            <div>
-                              <span className="text-text-muted block text-[10px] uppercase">Region</span>
-                              <span className="text-text-main capitalize">{person.bodyRegion}</span>
-                            </div>
-                            <div>
-                              <span className="text-text-muted block text-[10px] uppercase">Temp</span>
-                              <span className="text-text-main tabular-nums">
-                                {person.temperatureAvailable ? `${person.temperature}°C` : 'Unavailable'}
-                              </span>
-                            </div>
-                            <div>
-                              <span className="text-text-muted block text-[10px] uppercase">Confidence</span>
-                              <span className="text-brand font-medium tabular-nums">
-                                {Math.round((person.confidence || 0) * 100)}%
-                              </span>
-                            </div>
-                          </div>
-                          <p className="text-[12px] text-text-sec border-t border-border-dark pt-2">{person.explanation}</p>
-                        </div>
-                      ))}
-                    </div>
-                  </>
-                ) : (
-                  <div className="p-6 text-center text-[13px] text-text-muted">
-                    No individuals were detected in this thermal image.
-                  </div>
-                )}
               </div>
             </>
           )}
@@ -496,7 +401,7 @@ const AnalysisDetails = () => {
                 </div>
 
                 <div className="bg-bg-charcoal border border-border-dark rounded-lg p-4">
-                  <div className="text-[11px] text-text-sec uppercase tracking-wider mb-1">Est. Visual Damage Rate</div>
+                  <div className="text-[11px] text-text-sec uppercase tracking-wider mb-1">AI Visual Damage Rate</div>
                   <div className="text-[24px] font-bold text-brand tabular-nums">
                     {Math.round(record.overallDamageRate || 0)}%
                   </div>
@@ -555,7 +460,7 @@ const AnalysisDetails = () => {
                   <h2 className="text-[12px] font-semibold text-text-main uppercase tracking-wider">
                     Processed / Detection Overlay
                   </h2>
-                  {hasBoundingBoxes ? (
+                  {hasBuildingBoxes ? (
                     <InteractiveImageViewer
                       src={resolveAssetUrl(record.afterImagePath)}
                       alt="Building detection overlay"

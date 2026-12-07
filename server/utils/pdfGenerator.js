@@ -69,23 +69,37 @@ function buildReportLines(record) {
   addField('Date & Time', created);
 
   if (isThermal) {
+    const pSummary = record.peopleSummary || {};
     addHeading('Thermal Detection Summary');
-    addField('People Detected', record.peopleDetected ?? 0);
-    addField('Risk Level', record.riskLevel || 'UNKNOWN');
-    addField('Overall Status', record.overallStatus || 'normal');
+    addField(
+      'People Estimate',
+      `${pSummary.confirmed ?? 0} confirmed + ${pSummary.possible ?? 0} possible (est. ${pSummary.estimated_min ?? 0} to ${pSummary.estimated_max ?? record.peopleDetected ?? 0})`
+    );
+    addField('Uncertainty', pSummary.uncertainty || 'MEDIUM');
+    addField('Priority Level', record.riskLevel || 'UNKNOWN');
+    addField(
+      'Detector Source',
+      `${pSummary.detector || 'llm-median-fallback'} (${record.detectorMode === 'trained_detector' ? 'Trained object detector' : 'Estimated by AI vision model, may vary'})`
+    );
+    if (record.humanReview?.reviewed) {
+      addField(
+        'Human Review (Edited)',
+        `${record.humanReview.confirmed} confirmed + ${record.humanReview.possible} possible (est. ${record.humanReview.estimated_min} to ${record.humanReview.estimated_max})`
+      );
+    }
     addField(
       'Confidence Score',
-      record.confidenceScore !== null && record.confidenceScore !== undefined
-        ? `${Math.round(record.confidenceScore * 100)}%`
-        : 'Unavailable'
+      record.detectorMode === 'trained_detector' && record.confidenceScore !== null && record.confidenceScore !== undefined
+        ? `${Math.round(record.confidenceScore * 100)}% (mean detector score)`
+        : 'Withheld (box scores shown when trained detector is active)'
     );
-    if (record.temperatureSummary?.available) {
+    if (record.radiometric && record.temperatureSummary?.available) {
       addField(
         'Temperature Range',
         `${record.temperatureSummary.min} C to ${record.temperatureSummary.max} C (${record.temperatureSummary.readingsCount} reading(s))`
       );
     } else {
-      addField('Temperature Information', 'Unavailable (no calibrated scale in image)');
+      addField('Temperature Information', 'Not measurable from this image (non-radiometric colour-mapped upload)');
     }
 
     addHeading('AI Report Summary');
@@ -94,11 +108,13 @@ function buildReportLines(record) {
     if (Array.isArray(record.people) && record.people.length > 0) {
       addHeading('Detected Individuals');
       record.people.forEach((person) => {
-        const tempStr = person.temperatureAvailable ? `${person.temperature} C` : 'Unavailable';
-        const confStr = `${Math.round((person.confidence || 0) * 100)}%`;
+        const tempStr = record.radiometric && person.temperatureAvailable ? `${person.temperature} C` : 'Not measurable';
+        const confStr = person.scoreIsDetectorProbability && typeof person.confidence === 'number'
+          ? `${Math.round(person.confidence * 100)}%`
+          : 'N/A (LLM estimate)';
         addField(
           `Person ${person.id}`,
-          `Status=${person.status}, Temp=${tempStr}, Confidence=${confStr}, Region=${person.bodyRegion}`
+          `Tier=${person.tier || person.status}, Temp=${tempStr}, DetectorScore=${confStr}`
         );
         if (person.explanation) {
           addParagraph(`  Details: ${person.explanation}`);

@@ -1,11 +1,12 @@
 import apiClient from './apiClient';
 
-export const analyzeDamage = (formData, idempotencyKey) =>
+export const analyzeDamage = (formData, idempotencyKey, { forceReanalyze = false } = {}) =>
   apiClient.post('/damage/analyze', formData, {
     timeout: 90000,
+    params: forceReanalyze ? { forceReanalyze: 'true' } : undefined,
     headers: {
       'Content-Type': 'multipart/form-data',
-      ...(idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {})
+      ...(idempotencyKey && !forceReanalyze ? { 'Idempotency-Key': idempotencyKey } : {})
     }
   });
 

@@ -20,6 +20,12 @@ import StatusBadge from '../components/ui/StatusBadge';
 import SafeImage from '../components/shared/SafeImage';
 import ImageComparison from '../components/shared/ImageComparison';
 import { EmptyState, ErrorState } from '../components/ui/StateComponents';
+import {
+  formatPeopleHeadline,
+  getEffectiveThermalSummary,
+  getTemperatureDisplay,
+  getDetectorSourceLabel
+} from '../utils/thermalDisplay';
 
 const formatDateTime = (dateString) => {
   if (!dateString) return 'None recorded';
@@ -82,6 +88,8 @@ const Dashboard = () => {
   const latestThermal = payload?.latestThermal || null;
   const latestDamage = payload?.latestDamage || null;
   const overview = payload?.overview || null;
+  const thermalSummary = getEffectiveThermalSummary(latestThermal);
+  const thermalTemp = getTemperatureDisplay(latestThermal);
 
   const rightHeaderContent = (
     <div className="flex items-center gap-3 text-[12px] text-text-muted">
@@ -127,7 +135,7 @@ const Dashboard = () => {
                 value={latestThermal ? latestThermal.riskLevel : 'No Scans'}
                 subtitle={
                   latestThermal
-                    ? `${latestThermal.peopleDetected} people • ${overview?.thermalAnalyses || 0} total`
+                    ? `Est. ${thermalSummary.estimatedMin}–${thermalSummary.estimatedMax} people • ${thermalSummary.uncertainty} uncertainty`
                     : 'Run a thermal analysis'
                 }
                 icon={Activity}
@@ -241,10 +249,10 @@ const Dashboard = () => {
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                       <div className="bg-bg-deep border border-border-dark rounded-md p-3">
                         <div className="flex items-center gap-1.5 text-[11px] text-text-muted uppercase tracking-wider mb-1">
-                          <Users className="w-3.5 h-3.5 text-brand" /> People
+                          <Users className="w-3.5 h-3.5 text-brand" /> People Estimate
                         </div>
-                        <div className="text-[20px] font-bold text-text-main tabular-nums">
-                          {latestThermal.peopleDetected}
+                        <div className="text-[14px] font-bold text-text-main tabular-nums leading-snug">
+                          {formatPeopleHeadline(thermalSummary)}
                         </div>
                       </div>
 
@@ -252,19 +260,15 @@ const Dashboard = () => {
                         <div className="flex items-center gap-1.5 text-[11px] text-text-muted uppercase tracking-wider mb-1">
                           <Thermometer className="w-3.5 h-3.5 text-brand" /> Temperature
                         </div>
-                        <div className="text-[14px] font-semibold text-text-main tabular-nums mt-1">
-                          {latestThermal.temperatureSummary?.available
-                            ? `${latestThermal.temperatureSummary.min}°C – ${latestThermal.temperatureSummary.max}°C`
-                            : 'Unavailable'}
+                        <div className="text-[13px] font-semibold text-text-main tabular-nums mt-1">
+                          {thermalTemp.text}
                         </div>
                       </div>
 
                       <div className="bg-bg-deep border border-border-dark rounded-md p-3">
-                        <div className="text-[11px] text-text-muted uppercase tracking-wider mb-1">Confidence</div>
-                        <div className="text-[20px] font-bold text-brand tabular-nums">
-                          {latestThermal.confidenceScore !== null && latestThermal.confidenceScore !== undefined
-                            ? `${Math.round(latestThermal.confidenceScore * 100)}%`
-                            : 'N/A'}
+                        <div className="text-[11px] text-text-muted uppercase tracking-wider mb-1">Source &amp; Uncertainty</div>
+                        <div className="text-[12px] font-semibold text-text-main">
+                          {thermalSummary.uncertainty} ({getDetectorSourceLabel(latestThermal)})
                         </div>
                       </div>
                     </div>

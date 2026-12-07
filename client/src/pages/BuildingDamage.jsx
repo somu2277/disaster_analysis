@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Loader2, Info, AlertCircle, FileText, ArrowRight } from 'lucide-react';
+import { Loader2, Info, AlertCircle, FileText, ArrowRight, RefreshCw } from 'lucide-react';
 import { analyzeDamage } from '../services/damageApi';
 import { createIdempotencyKey, extractApiErrorMessage } from '../services/apiClient';
 
@@ -34,7 +34,7 @@ const BuildingDamage = () => {
     setError(null);
   };
 
-  const handleAnalyze = async () => {
+  const handleAnalyze = async (forceReanalyze = false) => {
     if (!beforeImage || !afterImage || loading) return;
 
     setLoading(true);
@@ -45,7 +45,7 @@ const BuildingDamage = () => {
     const idempotencyKey = createIdempotencyKey();
 
     try {
-      const { data } = await analyzeDamage(formData, idempotencyKey);
+      const { data } = await analyzeDamage(formData, idempotencyKey, { forceReanalyze });
       setResult(data);
     } catch (err) {
       setError(
@@ -90,11 +90,11 @@ const BuildingDamage = () => {
             />
           </div>
 
-          {error && <ErrorState message={error} onRetry={handleAnalyze} />}
+          {error && <ErrorState message={error} onRetry={() => handleAnalyze(false)} />}
 
           <button
             type="button"
-            onClick={handleAnalyze}
+            onClick={() => handleAnalyze(false)}
             disabled={loading || !beforeImage || !afterImage}
             className="w-full bg-brand hover:bg-brand-hover text-white py-3.5 px-4 rounded-md font-semibold text-[14px] transition-colors flex flex-wrap justify-center items-center gap-2 disabled:opacity-50 disabled:bg-bg-charcoal disabled:text-text-sec disabled:border disabled:border-border-dark disabled:cursor-not-allowed"
           >
@@ -116,6 +116,19 @@ const BuildingDamage = () => {
           <div className="flex flex-wrap items-center justify-between gap-3">
             <h2 className="text-[12px] font-semibold text-text-main uppercase tracking-wider">Analysis Result</h2>
             <div className="flex flex-wrap items-center gap-2">
+              {result.cached && (
+                <span className="px-2 py-1 rounded bg-brand-soft text-brand border border-brand/25 text-[11px] font-medium">
+                  Cached (SHA-256) • v{result.version || 1}
+                </span>
+              )}
+              <button
+                type="button"
+                onClick={() => handleAnalyze(true)}
+                disabled={loading}
+                className="inline-flex items-center gap-1.5 px-3 py-2 bg-bg-charcoal border border-border-dark hover:bg-bg-surface text-text-main text-[13px] font-medium rounded-md transition-colors disabled:opacity-50"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} /> Re-analyze
+              </button>
               <Link
                 to={`/history/damage/${encodeURIComponent(result.analysisId || result._id)}`}
                 className="inline-flex items-center gap-1.5 px-4 py-2 bg-brand-soft border border-brand/25 hover:bg-brand hover:text-white text-brand text-[13px] font-semibold rounded-md transition-colors"
@@ -160,9 +173,9 @@ const BuildingDamage = () => {
                   {Math.round(result.overallDamageRate)}%
                 </div>
                 <div className="text-[12px] text-text-muted font-medium flex items-center gap-1 cursor-help group relative">
-                  Estimated Visual Damage Rate <Info className="w-3.5 h-3.5 text-text-sec shrink-0" />
+                  AI Visual Damage Estimate <Info className="w-3.5 h-3.5 text-text-sec shrink-0" />
                   <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 w-60 max-w-[calc(100vw-3rem)] p-2 bg-bg-charcoal border border-border-dark text-[11px] text-text-main rounded shadow-lg opacity-0 invisible group-hover:opacity-100 group-hover:visible transition-all z-20 text-center pointer-events-none font-normal">
-                    This is an AI-based visual estimate from image comparison and is not a certified structural engineering assessment.
+                    Estimated by AI vision model (may vary). Not a certified structural engineering assessment.
                   </div>
                 </div>
               </div>

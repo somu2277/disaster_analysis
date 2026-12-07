@@ -3,13 +3,9 @@ const {
   DETERMINISTIC_SEED,
   toGeminiPart,
   parseJsonResponse,
-  clampNumber,
-  normalizeConfidence,
-  toNonNegativeInt,
-  toNonEmptyString,
-  normalizeStringList,
   runWithGeminiFallback
 } = require('./groqFallbackService');
+const { normalizeAndValidateDamage } = require('../utils/priorityRules');
 
 const VALID_DAMAGE_LEVELS = new Set(['NO DAMAGE', 'LOW', 'MEDIUM', 'HIGH', 'UNCERTAIN']);
 const VALID_SEVERITY_LEVELS = new Set(['NO DAMAGE', 'LOW', 'MEDIUM', 'HIGH', 'CRITICAL', 'UNCERTAIN']);
@@ -160,161 +156,10 @@ const damageGroqJsonSchema = {
 };
 
 /**
- * Validate and clamp optional normalized bounding box coordinates into [0, 1].
- */
-function normalizeBoundingBox(box) {
-  if (!box || typeof box !== 'object') {
-    return undefined;
-  }
-
-  const ymin = Number(box.ymin);
-  const xmin = Number(box.xmin);
-  const ymax = Number(box.ymax);
-  const xmax = Number(box.xmax);
-
-  if (![ymin, xmin, ymax, xmax].every(Number.isFinite)) {
-    return undefined;
-  }
-
-  return {
-    ymin: clampNumber(ymin, 0, 1, 0),
-    xmin: clampNumber(xmin, 0, 1, 0),
-    ymax: clampNumber(ymax, 0, 1, 0),
-    xmax: clampNumber(xmax, 0, 1, 0)
-  };
-}
-
-/**
- * Derive severity level from distribution counts when model omits severityLevel.
- */
-function inferSeverityLevel(dist, totalBuildings) {
-  if (dist.high > 0) return 'HIGH';
-  if (dist.medium > 0) return 'MEDIUM';
-  if (dist.low > 0) return 'LOW';
-  if (totalBuildings === 0 && dist.uncertain > 0) return 'UNCERTAIN';
-  return 'NO DAMAGE';
-}
-
-/**
- * Map severity level to a human-readable classification fallback.
- */
-function defaultClassification(severityLevel) {
-  switch (severityLevel) {
-    case 'CRITICAL':
-    case 'HIGH':
-      return 'SEVERE STRUCTURAL DAMAGE';
-    case 'MEDIUM':
-      return 'MODERATE STRUCTURAL DAMAGE';
-    case 'LOW':
-      return 'MINOR STRUCTURAL DAMAGE';
-    case 'UNCERTAIN':
-      return 'UNCERTAIN ASSESSMENT';
-    default:
-      return 'NO VISIBLE DAMAGE';
-  }
-}
-
-/**
- * Normalize AI building damage output so it always satisfies DamageAnalysisSchema constraints.
+ * Normalize AI building damage output through the single-source-of-truth validator.
  */
 function normalizeDamageResult(raw, meta = {}) {
-  const source = raw && typeof raw === 'object' ? raw : {};
-  const rawBuildings = Array.isArray(source.buildings) ? source.buildings : [];
-
-  const counts = {
-    noDamage: 0,
-    low: 0,
-    medium: 0,
-    high: 0,
-    uncertain: 0
-  };
-
-  const buildings = rawBuildings.map((bldg, index) => {
-    const item = bldg && typeof bldg === 'object' ? bldg : {};
-    const rawLevel = typeof item.damageLevel === 'string' ? item.damageLevel.trim().toUpperCase() : 'UNCERTAIN';
-    const damageLevel = VALID_DAMAGE_LEVELS.has(rawLevel) ? rawLevel : 'UNCERTAIN';
-
-    if (damageLevel === 'NO DAMAGE') counts.noDamage += 1;
-    else if (damageLevel === 'LOW') counts.low += 1;
-    else if (damageLevel === 'MEDIUM') counts.medium += 1;
-    else if (damageLevel === 'HIGH') counts.high += 1;
-    else counts.uncertain += 1;
-
-    const normalized = {
-      buildingId: toNonNegativeInt(item.buildingId, index + 1) || index + 1,
-      damageLevel,
-      damageRate: clampNumber(item.damageRate, 0, 100, 0),
-      confidence: normalizeConfidence(item.confidence, 0.5),
-      reason: toNonEmptyString(item.reason, 'Visual comparison completed between pre- and post-disaster imagery.')
-    };
-
-    const boundingBox = normalizeBoundingBox(item.boundingBox);
-    if (boundingBox) {
-      normalized.boundingBox = boundingBox;
-    }
-
-    return normalized;
-  });
-
-  const dist = source.damageDistribution && typeof source.damageDistribution === 'object'
-    ? source.damageDistribution
-    : {};
-
-  const damageDistribution = {
-    noDamage: toNonNegativeInt(dist.noDamage, counts.noDamage),
-    low: toNonNegativeInt(dist.low, counts.low),
-    medium: toNonNegativeInt(dist.medium, counts.medium),
-    high: toNonNegativeInt(dist.high, counts.high),
-    uncertain: toNonNegativeInt(dist.uncertain, counts.uncertain)
-  };
-
-  const derivedDamaged = damageDistribution.low + damageDistribution.medium + damageDistribution.high;
-  const totalBuildings = Math.max(toNonNegativeInt(source.totalBuildings, buildings.length), buildings.length);
-  const damagedBuildings = toNonNegativeInt(source.damagedBuildings, derivedDamaged);
-
-  const avgBuildingRate = buildings.length > 0
-    ? buildings.reduce((sum, b) => sum + b.damageRate, 0) / buildings.length
-    : 0;
-  const overallDamageRate = clampNumber(source.overallDamageRate, 0, 100, Number(avgBuildingRate.toFixed(1)));
-
-  const rawSeverity = typeof source.severityLevel === 'string' ? source.severityLevel.trim().toUpperCase() : '';
-  const severityLevel = VALID_SEVERITY_LEVELS.has(rawSeverity)
-    ? rawSeverity
-    : inferSeverityLevel(damageDistribution, totalBuildings);
-
-  const damageClassification = toNonEmptyString(
-    source.damageClassification,
-    defaultClassification(severityLevel)
-  );
-
-  const summary = toNonEmptyString(
-    source.summary,
-    totalBuildings > 0
-      ? `Assessed ${totalBuildings} building(s): ${damagedBuildings} damaged (${Math.round(overallDamageRate)}% estimated visual damage rate).`
-      : 'No buildings detected for comparison.'
-  );
-
-  const confidenceScore = buildings.length > 0
-    ? Number((buildings.reduce((sum, b) => sum + b.confidence, 0) / buildings.length).toFixed(3))
-    : null;
-
-  return {
-    totalBuildings,
-    damagedBuildings,
-    damageDistribution,
-    overallDamageRate,
-    damageClassification,
-    severityLevel,
-    confidenceScore,
-    summary,
-    recommendations: normalizeStringList(source.recommendations, 5),
-    buildings,
-    _meta: {
-      provider: meta.provider || 'unknown',
-      model: meta.model || 'unknown',
-      processingTimeMs: meta.processingTimeMs || 0
-    }
-  };
+  return normalizeAndValidateDamage(raw, meta);
 }
 
 exports.analyzeDamage = async (beforeImagePath, afterImagePath) => {

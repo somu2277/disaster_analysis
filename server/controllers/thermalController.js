@@ -1,82 +1,24 @@
 const ThermalAnalysis = require('../models/ThermalAnalysis');
-const geminiThermalService = require('../services/geminiThermalService');
+const { analyzeThermalPipeline } = require('../services/thermalDetectorService');
 const { DETERMINISTIC_CACHE_VERSION } = require('../services/groqFallbackService');
+const { computeThermalPriority } = require('../utils/priorityRules');
 const { serializeThermalRecord } = require('../utils/analysisSerializer');
 const { findRecordByIdOrAnalysisId, computeFilesHash, cleanupFiles } = require('../utils/analysisLookup');
-const { saveFilesToDb, deleteStoredImages, resolveOrSaveImagePaths } = require('../utils/imageStorage');
+const { saveFilesToDb, deleteStoredImages } = require('../utils/imageStorage');
+const { createAnalysisJob, updateAnalysisJob, getAnalysisJob } = require('../utils/analysisJobs');
 
-exports.analyzeThermalImage = async (req, res, next) => {
-  const uploadedPath = req.file ? req.file.path : null;
+/**
+ * Shared pipeline execution + MongoDB image/record persistence used by both sync and async job flows.
+ */
+async function executeAndPersistThermalAnalysis({ file, uploadedPath, requestHash, idempotencyKey, nextVersion }) {
   let persistedFilenames = [];
-  const startedAt = Date.now();
-
   try {
-    if (!req.file) {
-      return res.status(400).json({ message: 'Please upload a thermal image.' });
-    }
-
-    const idempotencyKey = (req.get('Idempotency-Key') || '').trim() || undefined;
-    if (idempotencyKey) {
-      const existingByKey = await ThermalAnalysis.findOne({ idempotencyKey });
-      if (existingByKey) {
-        cleanupFiles([uploadedPath]);
-        return res.status(200).json(serializeThermalRecord(existingByKey));
-      }
-    }
-
-    const requestHash = computeFilesHash([uploadedPath]);
-
-    // Guard accidental duplicate submissions within 8 seconds without blocking intentional re-tests
-    if (!idempotencyKey) {
-      const recentCutoff = new Date(Date.now() - 8000);
-      const recentDuplicate = await ThermalAnalysis.findOne({
-        requestHash,
-        createdAt: { $gte: recentCutoff }
-      });
-      if (recentDuplicate) {
-        cleanupFiles([uploadedPath]);
-        return res.status(200).json(serializeThermalRecord(recentDuplicate));
-      }
-    }
-
-    // Reuse prior deterministic result for identical image bytes to guarantee consistent outputs
-    const cachedMatch = await ThermalAnalysis.findOne({
-      requestHash,
-      status: 'COMPLETED',
-      'metadata.cacheVersion': DETERMINISTIC_CACHE_VERSION
-    }).sort({ createdAt: -1 });
-
-    let prediction;
-    let relativeImagePath;
-
-    if (cachedMatch) {
-      const cached = cachedMatch.toObject();
-      const resolved = await resolveOrSaveImagePaths([
-        { existingPath: cached.imagePath, file: req.file }
-      ]);
-      persistedFilenames = resolved.persistedFilenames;
-      relativeImagePath = resolved.paths[0];
-      prediction = {
-        peopleDetected: cached.peopleDetected,
-        people: cached.people,
-        overallStatus: cached.overallStatus,
-        riskLevel: cached.riskLevel,
-        confidenceScore: cached.confidenceScore,
-        aiExplanation: cached.aiExplanation,
-        recommendations: cached.recommendations,
-        _meta: {
-          provider: cached.metadata?.provider || 'cached',
-          model: cached.metadata?.model || 'deterministic-cache',
-          processingTimeMs: Date.now() - startedAt
-        }
-      };
-    } else {
-      prediction = await geminiThermalService.analyzeThermal(uploadedPath);
-      persistedFilenames = await saveFilesToDb([req.file]);
-      relativeImagePath = `uploads/${req.file.filename}`;
-    }
+    const prediction = await analyzeThermalPipeline(uploadedPath);
+    persistedFilenames = await saveFilesToDb([file]);
+    const relativeImagePath = `uploads/${file.filename}`;
 
     const analysis = new ThermalAnalysis({
+      version: nextVersion,
       imagePath: relativeImagePath,
       peopleDetected: prediction.peopleDetected,
       people: prediction.people,
@@ -85,6 +27,14 @@ exports.analyzeThermalImage = async (req, res, next) => {
       confidenceScore: prediction.confidenceScore,
       aiExplanation: prediction.aiExplanation,
       recommendations: prediction.recommendations,
+      detectorMode: prediction.detectorMode,
+      isBaseline: prediction.isBaseline,
+      isEstimatedByLlm: prediction.isEstimatedByLlm,
+      isMocked: prediction.isMocked,
+      radiometric: prediction.radiometric,
+      peopleSummary: prediction.peopleSummary,
+      consistency: prediction.consistency,
+      descriptionValidation: prediction.descriptionValidation,
       status: 'COMPLETED',
       requestHash,
       idempotencyKey,
@@ -93,17 +43,170 @@ exports.analyzeThermalImage = async (req, res, next) => {
         model: prediction._meta?.model,
         processingTimeMs: prediction._meta?.processingTimeMs,
         cacheVersion: DETERMINISTIC_CACHE_VERSION,
-        originalFilename: req.file.originalname,
-        fileSizeBytes: req.file.size,
-        mimeType: req.file.mimetype
+        originalFilename: file.originalname,
+        fileSizeBytes: file.size,
+        mimeType: file.mimetype
       }
     });
 
     const saved = await analysis.save();
-    return res.status(201).json(serializeThermalRecord(saved));
+    return serializeThermalRecord(saved, { cached: false });
   } catch (error) {
     await deleteStoredImages(persistedFilenames);
     cleanupFiles([uploadedPath]);
+    throw error;
+  }
+}
+
+exports.analyzeThermalImage = async (req, res, next) => {
+  const uploadedPath = req.file ? req.file.path : null;
+
+  try {
+    if (!req.file) {
+      return res.status(400).json({ message: 'Please upload a thermal image.' });
+    }
+
+    const forceReanalyze =
+      String(req.query.forceReanalyze || req.body?.forceReanalyze || '').toLowerCase() === 'true';
+    const isAsyncMode =
+      String(req.query.async || req.body?.async || '').toLowerCase() === 'true';
+
+    const idempotencyKey = (req.get('Idempotency-Key') || '').trim() || undefined;
+    if (idempotencyKey && !forceReanalyze) {
+      const existingByKey = await ThermalAnalysis.findOne({ idempotencyKey });
+      if (existingByKey) {
+        cleanupFiles([uploadedPath]);
+        return res.status(200).json(serializeThermalRecord(existingByKey, { cached: true }));
+      }
+    }
+
+    const requestHash = computeFilesHash([uploadedPath], `thermal|${DETERMINISTIC_CACHE_VERSION}`);
+
+    // B1 / B8: Return cached prediction unless user clicked explicit "Re-analyze"
+    if (!forceReanalyze) {
+      const cachedMatch = await ThermalAnalysis.findOne({
+        requestHash,
+        status: 'COMPLETED'
+      }).sort({ version: -1, createdAt: -1 });
+
+      if (cachedMatch) {
+        cleanupFiles([uploadedPath]);
+        return res.status(200).json(serializeThermalRecord(cachedMatch, { cached: true }));
+      }
+    }
+
+    const existingVersions = await ThermalAnalysis.countDocuments({ requestHash });
+    const nextVersion = existingVersions + 1;
+
+    // Async job-id + polling mode when request may exceed proxy ~20s window
+    if (isAsyncMode) {
+      const job = createAnalysisJob('thermal');
+      updateAnalysisJob(job.jobId, { stage: 'analyzing' });
+
+      executeAndPersistThermalAnalysis({
+        file: req.file,
+        uploadedPath,
+        requestHash,
+        idempotencyKey,
+        nextVersion
+      })
+        .then((record) => {
+          updateAnalysisJob(job.jobId, {
+            status: 'completed',
+            stage: 'completed',
+            result: record
+          });
+        })
+        .catch((err) => {
+          console.error(`Async thermal job ${job.jobId} failed:`, err.message);
+          updateAnalysisJob(job.jobId, {
+            status: 'failed',
+            stage: 'failed',
+            error: err.message || 'Thermal analysis failed.'
+          });
+        });
+
+      return res.status(202).json({
+        async: true,
+        jobId: job.jobId,
+        status: job.status,
+        pollUrl: `/api/thermal/jobs/${job.jobId}`
+      });
+    }
+
+    const record = await executeAndPersistThermalAnalysis({
+      file: req.file,
+      uploadedPath,
+      requestHash,
+      idempotencyKey,
+      nextVersion
+    });
+    return res.status(201).json(record);
+  } catch (error) {
+    cleanupFiles([uploadedPath]);
+    return next(error);
+  }
+};
+
+exports.getThermalJobStatus = async (req, res) => {
+  const job = getAnalysisJob(req.params.jobId);
+  if (!job) {
+    return res.status(404).json({ message: 'Analysis job not found or expired.' });
+  }
+  return res.json(job);
+};
+
+exports.submitHumanReview = async (req, res, next) => {
+  try {
+    const { invalidId, record } = await findRecordByIdOrAnalysisId(ThermalAnalysis, req.params.id);
+    if (invalidId) {
+      return res.status(400).json({ message: 'Invalid thermal analysis ID format.' });
+    }
+    if (!record) {
+      return res.status(404).json({ message: 'Thermal analysis not found.' });
+    }
+
+    const rawBoxes = Array.isArray(req.body?.boxes) ? req.body.boxes : [];
+    const cleanedBoxes = rawBoxes
+      .filter((b) => b && Array.isArray(b.bbox) && b.bbox.length === 4)
+      .map((b) => ({
+        bbox: b.bbox.map((v) => Number(v) || 0),
+        bbox_norm: Array.isArray(b.bbox_norm) && b.bbox_norm.length === 4 ? b.bbox_norm.map((v) => Number(v) || 0) : [],
+        score: typeof b.score === 'number' && Number.isFinite(b.score) ? b.score : null,
+        tier: ['confirmed', 'possible', 'manual'].includes(b.tier) ? b.tier : 'manual'
+      }));
+
+    const confirmed = cleanedBoxes.filter((b) => b.tier === 'confirmed' || b.tier === 'manual').length;
+    const possible = cleanedBoxes.filter((b) => b.tier === 'possible').length;
+    const estimatedMin = confirmed;
+    const estimatedMax = confirmed + possible;
+
+    record.humanReview = {
+      reviewed: true,
+      reviewedAt: new Date(),
+      confirmed,
+      possible,
+      estimated_min: estimatedMin,
+      estimated_max: estimatedMax,
+      boxes: cleanedBoxes,
+      notes: typeof req.body?.notes === 'string' ? req.body.notes.trim().slice(0, 500) : ''
+    };
+
+    record.peopleDetected = estimatedMax;
+    record.riskLevel = computeThermalPriority({
+      confirmed,
+      possible,
+      estimatedMin,
+      estimatedMax,
+      uncertainty: possible >= 4 ? 'HIGH' : possible >= 1 ? 'MEDIUM' : 'LOW'
+    });
+
+    const saved = await record.save();
+    return res.json({
+      success: true,
+      record: serializeThermalRecord(saved)
+    });
+  } catch (error) {
     return next(error);
   }
 };
@@ -123,7 +226,7 @@ exports.getLatest = async (req, res, next) => {
 exports.getHistory = async (req, res, next) => {
   try {
     const history = await ThermalAnalysis.find().sort({ createdAt: -1 });
-    return res.json(history.map(serializeThermalRecord));
+    return res.json(history.map((doc) => serializeThermalRecord(doc)));
   } catch (error) {
     return next(error);
   }

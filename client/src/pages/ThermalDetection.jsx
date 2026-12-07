@@ -1,13 +1,19 @@
 import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Loader2, Activity, User, Users, Info, Trash2, FileText, ArrowRight } from 'lucide-react';
+import { Loader2, Activity, Users, Info, Trash2, FileText, ArrowRight, RefreshCw, Thermometer } from 'lucide-react';
 import { analyzeThermal } from '../services/thermalApi';
-import { createIdempotencyKey, extractApiErrorMessage } from '../services/apiClient';
+import { createIdempotencyKey, extractApiErrorMessage, resolveAssetUrl } from '../services/apiClient';
 import PageHeader from '../components/ui/PageHeader';
 import UploadPanel from '../components/ui/UploadPanel';
 import StatusBadge from '../components/ui/StatusBadge';
-import InteractiveImageViewer from '../components/shared/InteractiveImageViewer';
+import HonestyBanners from '../components/shared/HonestyBanners';
+import ThermalReviewSection from '../components/shared/ThermalReviewSection';
 import { ErrorState } from '../components/ui/StateComponents';
+import {
+  formatPeopleHeadline,
+  getEffectiveThermalSummary,
+  getTemperatureDisplay
+} from '../utils/thermalDisplay';
 
 const ThermalDetection = () => {
   const [selectedImage, setSelectedImage] = useState(null);
@@ -30,7 +36,7 @@ const ThermalDetection = () => {
     setError(null);
   };
 
-  const handleAnalyze = async () => {
+  const runAnalysis = async (forceReanalyze = false) => {
     if (!selectedImage || loading) return;
 
     setLoading(true);
@@ -40,7 +46,7 @@ const ThermalDetection = () => {
     const idempotencyKey = createIdempotencyKey();
 
     try {
-      const { data } = await analyzeThermal(formData, idempotencyKey);
+      const { data } = await analyzeThermal(formData, idempotencyKey, { forceReanalyze });
       setResult(data);
     } catch (err) {
       setError(
@@ -51,11 +57,15 @@ const ThermalDetection = () => {
     }
   };
 
+  const summary = getEffectiveThermalSummary(result);
+  const tempInfo = getTemperatureDisplay(result);
+  const displayImageSrc = result?.imagePath ? resolveAssetUrl(result.imagePath) : preview;
+
   return (
-    <div className="space-y-6 animate-in fade-in duration-300">
+    <div className="space-y-6 animate-in fade-in duration-300 pb-12">
       <PageHeader
         title="Thermal Detection"
-        description="Analyze thermal imagery for human presence and available temperature information."
+        description="Recall-first detection separating confirmed and possible people with transparent uncertainty."
       />
 
       <div className="grid lg:grid-cols-12 gap-6 lg:gap-8">
@@ -89,13 +99,13 @@ const ThermalDetection = () => {
             )}
             <button
               type="button"
-              onClick={handleAnalyze}
+              onClick={() => runAnalysis(false)}
               disabled={loading || !selectedImage}
               className="flex-1 bg-brand hover:bg-brand-hover text-white py-3 px-4 rounded-md font-semibold text-[14px] transition-colors flex justify-center items-center gap-2 disabled:opacity-50 disabled:bg-bg-surface disabled:text-text-sec disabled:border disabled:border-border-dark"
             >
               {loading ? (
                 <>
-                  <Loader2 className="w-4 h-4 animate-spin" /> Analyzing Image...
+                  <Loader2 className="w-4 h-4 animate-spin" /> Running Recall Sweep...
                 </>
               ) : (
                 'Analyze Image'
@@ -103,7 +113,19 @@ const ThermalDetection = () => {
             </button>
           </div>
 
-          {error && <ErrorState message={error} onRetry={handleAnalyze} />}
+          {result && selectedImage && (
+            <button
+              type="button"
+              onClick={() => runAnalysis(true)}
+              disabled={loading}
+              className="w-full py-2.5 px-4 rounded-md border border-border-dark bg-bg-charcoal hover:bg-bg-surface text-[13px] font-medium text-text-main flex items-center justify-center gap-2 transition-colors disabled:opacity-50"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+              Re-analyze (Create New Version)
+            </button>
+          )}
+
+          {error && <ErrorState message={error} onRetry={() => runAnalysis(false)} />}
         </div>
 
         {/* RIGHT: ANALYSIS RESULT */}
@@ -123,7 +145,7 @@ const ThermalDetection = () => {
           {!result && !loading && (
             <div className="bg-bg-charcoal border border-dashed border-border-dark rounded-lg flex flex-col items-center justify-center min-h-[360px] text-text-muted">
               <Activity className="w-8 h-8 mb-3 opacity-30" />
-              <p className="text-[13px]">Awaiting image analysis</p>
+              <p className="text-[13px]">Awaiting thermal image analysis</p>
             </div>
           )}
 
@@ -133,17 +155,19 @@ const ThermalDetection = () => {
                 <div className="absolute inset-0 border-2 border-border-dark rounded-full"></div>
                 <div className="absolute inset-0 border-2 border-brand rounded-full border-t-transparent animate-spin"></div>
               </div>
-              <p className="text-[14px] font-medium text-text-main mb-2">Analyzing image...</p>
+              <p className="text-[14px] font-medium text-text-main mb-2">Analyzing thermal imagery...</p>
               <ul className="text-[12px] text-text-sec space-y-1.5 text-center">
-                <li>Detecting people</li>
-                <li>Comparing thermal patterns</li>
-                <li>Saving analysis record</li>
+                <li>Checking SHA-256 cache &amp; radiometric metadata</li>
+                <li>Scanning for confirmed &amp; possible human signatures</li>
+                <li>Computing upper-bound priority &amp; uncertainty</li>
               </ul>
             </div>
           )}
 
           {result && !loading && (
             <div className="space-y-6 animate-in slide-in-from-bottom-4 duration-500">
+              <HonestyBanners record={result} summary={summary} />
+
               <div className="bg-bg-charcoal border border-border-dark rounded-lg overflow-hidden">
                 <div className="p-5 border-b border-border-dark flex flex-wrap items-center justify-between gap-4 bg-bg-surface">
                   <div className="flex items-center gap-3">
@@ -152,15 +176,16 @@ const ThermalDetection = () => {
                     </div>
                     <div>
                       <div className="text-[11px] font-semibold text-text-sec uppercase tracking-wider">
-                        People Detected
+                        People Estimate {summary.humanReviewed ? '(Human Verified)' : ''}
                       </div>
-                      <div className="text-[28px] font-bold text-text-main leading-none mt-1 tabular-nums">
-                        {result.peopleDetected}
+                      <div className="text-[20px] sm:text-[22px] font-bold text-text-main leading-snug mt-0.5 tabular-nums">
+                        {formatPeopleHeadline(summary)}
                       </div>
                     </div>
                   </div>
-                  <div className="flex items-center gap-2">
-                    <StatusBadge status={result.riskLevel || result.overallStatus} />
+                  <div className="flex flex-wrap items-center gap-2">
+                    <StatusBadge status={`Uncertainty: ${summary.uncertainty}`} />
+                    <StatusBadge status={result.riskLevel} />
                   </div>
                 </div>
 
@@ -169,101 +194,19 @@ const ThermalDetection = () => {
                   <p className="leading-relaxed">{result.aiExplanation}</p>
                 </div>
 
-                {result.peopleDetected > 0 ? (
-                  <>
-                    <div className="hidden md:block overflow-x-auto">
-                      <table className="w-full text-left border-collapse">
-                        <thead>
-                          <tr className="bg-bg-surface/60 border-b border-border-dark text-text-sec text-[11px] uppercase tracking-wider">
-                            <th className="px-5 py-3 font-semibold">Person</th>
-                            <th className="px-5 py-3 font-semibold">Temperature</th>
-                            <th className="px-5 py-3 font-semibold">Status</th>
-                            <th className="px-5 py-3 font-semibold">Confidence</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-border-dark">
-                          {result.people.map((person, idx) => (
-                            <tr key={idx} className="bg-bg-charcoal hover:bg-bg-surface transition-colors">
-                              <td className="px-5 py-4">
-                                <div className="flex items-center gap-2 text-[13px] font-medium text-text-main">
-                                  <User className="w-4 h-4 text-text-muted shrink-0" />
-                                  <span>Person {person.id < 10 ? `0${person.id}` : person.id}</span>
-                                </div>
-                                {person.bodyRegion && (
-                                  <div className="text-[11px] text-text-muted ml-6 mt-0.5 capitalize">
-                                    {person.bodyRegion}
-                                  </div>
-                                )}
-                              </td>
-                              <td className="px-5 py-4">
-                                {person.temperatureAvailable ? (
-                                  <span className="text-[13px] font-medium text-text-main tabular-nums">
-                                    {person.temperature}°C
-                                  </span>
-                                ) : (
-                                  <div className="group relative inline-block">
-                                    <span className="text-[13px] text-text-muted border-b border-dashed border-text-muted cursor-help">
-                                      Unavailable
-                                    </span>
-                                    <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 w-64 max-w-[calc(100vw-3rem)] p-2 bg-bg-charcoal border border-border-dark text-[11px] text-text-main rounded shadow-lg opacity-0 invisible group-hover:opacity-100 group-hover:visible transition-all z-20 text-center pointer-events-none">
-                                      The uploaded image does not contain sufficient calibrated temperature information for a reliable reading.
-                                    </div>
-                                  </div>
-                                )}
-                              </td>
-                              <td className="px-5 py-4">
-                                <StatusBadge status={person.status} />
-                              </td>
-                              <td className="px-5 py-4 text-[13px] font-medium text-brand tabular-nums">
-                                {Math.round(person.confidence * 100)}%
-                              </td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-
-                    <div className="md:hidden p-4 space-y-3">
-                      {result.people.map((person, idx) => (
-                        <div key={idx} className="bg-bg-deep border border-border-dark rounded-lg p-3.5 space-y-2.5">
-                          <div className="flex items-center justify-between gap-2">
-                            <div className="flex items-center gap-2 text-[13px] font-semibold text-text-main">
-                              <User className="w-4 h-4 text-brand" />
-                              Person {person.id < 10 ? `0${person.id}` : person.id}
-                            </div>
-                            <StatusBadge status={person.status} />
-                          </div>
-                          <div className="grid grid-cols-2 gap-2 text-[12px]">
-                            <div>
-                              <span className="text-text-muted block text-[10px] uppercase tracking-wider">Temperature</span>
-                              <span className="font-medium text-text-main tabular-nums">
-                                {person.temperatureAvailable ? `${person.temperature}°C` : 'Unavailable'}
-                              </span>
-                            </div>
-                            <div>
-                              <span className="text-text-muted block text-[10px] uppercase tracking-wider">Confidence</span>
-                              <span className="font-medium text-brand tabular-nums">
-                                {Math.round(person.confidence * 100)}%
-                              </span>
-                            </div>
-                          </div>
-                          {person.explanation && (
-                            <p className="text-[12px] text-text-sec leading-relaxed border-t border-border-dark pt-2">
-                              {person.explanation}
-                            </p>
-                          )}
-                        </div>
-                      ))}
-                    </div>
-                  </>
-                ) : (
-                  <div className="p-8 text-center text-text-sec text-[13px]">
-                    No individuals were detected in this thermal scan.
-                  </div>
-                )}
+                <div className="px-4 py-3 bg-bg-deep text-[12px] text-text-sec flex items-center gap-2">
+                  <Thermometer className="w-4 h-4 text-brand shrink-0" />
+                  <span>
+                    Temperature: <strong className="text-text-main">{tempInfo.text}</strong>
+                  </span>
+                </div>
               </div>
 
-              <InteractiveImageViewer src={preview} alt="Thermal Result" boxes={[]} />
+              <ThermalReviewSection
+                record={result}
+                imageSrc={displayImageSrc}
+                onRecordUpdated={(updated) => setResult(updated)}
+              />
             </div>
           )}
         </div>

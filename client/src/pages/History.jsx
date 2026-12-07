@@ -18,6 +18,11 @@ import PageHeader from '../components/ui/PageHeader';
 import StatusBadge from '../components/ui/StatusBadge';
 import SafeImage from '../components/shared/SafeImage';
 import { EmptyState, ErrorState } from '../components/ui/StateComponents';
+import {
+  formatPeopleHeadline,
+  getEffectiveThermalSummary,
+  getTemperatureDisplay
+} from '../utils/thermalDisplay';
 
 const formatDateOnly = (dateString) => {
   if (!dateString) return 'Unavailable';
@@ -297,6 +302,8 @@ const History = () => {
               const recordId = item.analysisId || item._id;
               const detailPath = `/history/${isThermal ? 'thermal' : 'damage'}/${encodeURIComponent(recordId)}`;
               const thumbnailPath = isThermal ? item.imagePath : item.afterImagePath || item.beforeImagePath;
+              const thermalSummary = isThermal ? getEffectiveThermalSummary(item) : null;
+              const tempDisplay = isThermal ? getTemperatureDisplay(item) : null;
 
               return (
                 <article
@@ -357,13 +364,18 @@ const History = () => {
 
                       {isThermal ? (
                         <div className="space-y-1.5">
-                          <div className="text-[13px] font-semibold text-text-main">
-                            {item.peopleDetected} {item.peopleDetected === 1 ? 'person' : 'people'} detected
-                            {item.temperatureSummary?.available && (
-                              <span className="text-text-sec font-normal">
-                                {' '}
-                                • {item.temperatureSummary.min}°C–{item.temperatureSummary.max}°C
+                          <div className="text-[13px] font-semibold text-text-main tabular-nums">
+                            {formatPeopleHeadline(thermalSummary)}
+                          </div>
+                          <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-text-muted">
+                            <span>Temp: {tempDisplay.text}</span>
+                            {thermalSummary.humanReviewed && (
+                              <span className="px-1.5 py-0.5 rounded bg-[#ECFDF5] text-[#047857] border border-[#A7F3D0] text-[10px] font-semibold">
+                                Edited by human
                               </span>
+                            )}
+                            {thermalSummary.uncertainty && (
+                              <StatusBadge status={`Uncertainty: ${thermalSummary.uncertainty}`} />
                             )}
                           </div>
                           <p className="text-[12px] text-text-sec line-clamp-2 leading-relaxed">
@@ -376,7 +388,7 @@ const History = () => {
                             {item.damageClassification}
                           </div>
                           <div className="text-[12px] text-text-sec tabular-nums">
-                            {item.damagedBuildings} / {item.totalBuildings} damaged ({Math.round(item.overallDamageRate)}%)
+                            {item.damagedBuildings} / {item.totalBuildings} damaged ({Math.round(item.overallDamageRate)}% AI estimate)
                           </div>
                         </div>
                       )}

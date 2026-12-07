@@ -33,6 +33,7 @@ const DamageAnalysisSchema = new mongoose.Schema(
       default: () => generateAnalysisId('DMG')
     },
     analysisType: { type: String, default: 'damage' },
+    version: { type: Number, default: 1 },
     beforeImagePath: { type: String, required: true },
     afterImagePath: { type: String, required: true },
     processedImagePath: { type: String, default: null },
@@ -54,6 +55,10 @@ const DamageAnalysisSchema = new mongoose.Schema(
     summary: { type: String },
     recommendations: { type: [String], default: [] },
     buildings: [BuildingSchema],
+    isEstimatedByLlm: { type: Boolean, default: true },
+    radiometric: { type: Boolean, default: false },
+    isMocked: { type: Boolean, default: false },
+    consistencyValidated: { type: Boolean, default: true },
     status: {
       type: String,
       enum: ['COMPLETED', 'FAILED'],

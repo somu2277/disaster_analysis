@@ -1,0 +1,15 @@
+{
+  "status": "NOT TESTED - Populate with >=15 pre/post building disaster pairs before running damage evaluation.",
+  "samples": [
+    {
+      "id": "damage_test_001",
+      "split": "test",
+      "before_image_path": "eval/data/damage/001_before.jpg",
+      "after_image_path": "eval/data/damage/001_after.jpg",
+      "total_buildings": 0,
+      "damaged_buildings": 0,
+      "expected_severity": "NO DAMAGE",
+      "notes": "Example schema only. Replace with genuine labelled pre/post image pairs."
+    }
+  ]
+}

@@ -27,10 +27,13 @@ async function findRecordByIdOrAnalysisId(Model, rawId) {
 }
 
 /**
- * Compute a deterministic SHA-256 hash across one or more uploaded files on disk.
+ * Compute a deterministic SHA-256 hash across uploaded files + analysis type + pipeline version.
  */
-function computeFilesHash(filePaths) {
+function computeFilesHash(filePaths, scopeTag = '') {
   const hash = crypto.createHash('sha256');
+  if (scopeTag) {
+    hash.update(`scope:${scopeTag}:`);
+  }
   for (const filePath of filePaths) {
     if (filePath && fs.existsSync(filePath)) {
       const buf = fs.readFileSync(filePath);

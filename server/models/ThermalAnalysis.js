@@ -8,12 +8,26 @@ const PersonSchema = new mongoose.Schema(
     temperatureAvailable: { type: Boolean, default: false },
     status: {
       type: String,
-      enum: ['normal', 'elevated', 'attention', 'unknown'],
+      enum: ['normal', 'elevated', 'attention', 'unknown', 'detected', 'possible', 'manual'],
       default: 'unknown'
     },
-    confidence: { type: Number, required: true },
+    confidence: { type: Number, default: null },
+    scoreIsDetectorProbability: { type: Boolean, default: false },
+    tier: { type: String, enum: ['confirmed', 'possible', 'manual', null], default: null },
+    bbox: { type: [Number], default: undefined },
+    bboxNorm: { type: [Number], default: undefined },
     bodyRegion: { type: String, required: true },
     explanation: { type: String, required: true }
+  },
+  { _id: false }
+);
+
+const DetectionBoxSchema = new mongoose.Schema(
+  {
+    bbox: { type: [Number], default: [] },
+    bbox_norm: { type: [Number], default: [] },
+    score: { type: Number, default: null },
+    tier: { type: String, enum: ['confirmed', 'possible', 'manual'], required: true }
   },
   { _id: false }
 );
@@ -28,6 +42,7 @@ const ThermalAnalysisSchema = new mongoose.Schema(
       default: () => generateAnalysisId('THM')
     },
     analysisType: { type: String, default: 'thermal' },
+    version: { type: Number, default: 1 },
     imagePath: { type: String, required: true },
     processedImagePath: { type: String, default: null },
     peopleDetected: { type: Number, required: true, default: 0 },
@@ -36,11 +51,59 @@ const ThermalAnalysisSchema = new mongoose.Schema(
     riskLevel: {
       type: String,
       enum: ['LOW', 'MEDIUM', 'HIGH', 'CRITICAL', 'UNKNOWN'],
-      default: 'LOW'
+      default: 'MEDIUM'
     },
     confidenceScore: { type: Number, default: null },
     aiExplanation: { type: String },
     recommendations: { type: [String], default: [] },
+    detectorMode: {
+      type: String,
+      enum: ['trained_detector', 'llm_vision_median_fallback'],
+      default: 'llm_vision_median_fallback'
+    },
+    isBaseline: { type: Boolean, default: false },
+    isEstimatedByLlm: { type: Boolean, default: true },
+    isMocked: { type: Boolean, default: false },
+    radiometric: { type: Boolean, default: false },
+    peopleSummary: {
+      confirmed: { type: Number, default: 0 },
+      possible: { type: Number, default: 0 },
+      estimated_min: { type: Number, default: 0 },
+      estimated_max: { type: Number, default: 0 },
+      boxes: [DetectionBoxSchema],
+      uncertainty: { type: String, enum: ['LOW', 'MEDIUM', 'HIGH'], default: 'MEDIUM' },
+      uncertaintyReasons: { type: [String], default: [] },
+      detector: { type: String, default: 'llm-median-fallback' },
+      tta: { type: Boolean, default: false },
+      tiled: { type: Boolean, default: false },
+      clahe: { type: Boolean, default: false },
+      imageWidth: { type: Number, default: null },
+      imageHeight: { type: Number, default: null }
+    },
+    consistency: {
+      runs: { type: [Number], default: [] },
+      median: { type: Number, default: null },
+      min: { type: Number, default: null },
+      max: { type: Number, default: null },
+      stdDev: { type: Number, default: null },
+      agreementScore: { type: Number, default: null },
+      lowConfidence: { type: Boolean, default: false },
+      apiCallsUsed: { type: Number, default: 1 }
+    },
+    descriptionValidation: {
+      validatedByTemplate: { type: Boolean, default: false },
+      rejectedUnexpectedNumbers: { type: [String], default: [] }
+    },
+    humanReview: {
+      reviewed: { type: Boolean, default: false },
+      reviewedAt: { type: Date, default: null },
+      confirmed: { type: Number, default: null },
+      possible: { type: Number, default: null },
+      estimated_min: { type: Number, default: null },
+      estimated_max: { type: Number, default: null },
+      boxes: [DetectionBoxSchema],
+      notes: { type: String, default: '' }
+    },
     status: {
       type: String,
       enum: ['COMPLETED', 'FAILED'],

@@ -1,0 +1,16 @@
+{
+  "status": "NOT TESTED - Populate with >=30 hand-labelled non-watermarked thermal images before running eval scripts.",
+  "dataset_notes": "Never tune thresholds on split=='test'. Use split=='val' for calibration and split=='test' for final reporting.",
+  "samples": [
+    {
+      "id": "thermal_val_001",
+      "split": "val",
+      "image_path": "eval/data/thermal/val_001.jpg",
+      "true_count": 0,
+      "boxes_xyxy": [
+        [0, 0, 0, 0]
+      ],
+      "notes": "Example schema only. Replace with real annotated thermal image paths and true boxes."
+    }
+  ]
+}
